@@ -36,3 +36,7 @@ lib/EpdFont/scripts/output/
 sdkconfig.sticky
 sdkconfig.x4pro
 flake.*
+
+# Lamplight: card contents and fetched articles are personal, never committed
+/card
+*.epub
