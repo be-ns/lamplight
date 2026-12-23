@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "LampLayout.h"
 #include "WordStore.h"
 #include "blocks/BlockStyle.h"
 #include "blocks/TextBlock.h"

@@ -3430,7 +3430,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
 #if LAMPLIGHT
 // Smaller type sits on the baseline that body text would have on the same line.
 int ChapterHtmlSlimParser::smallLineShift(const int lineFontId) const {
-  if (lineFontId == fontId ||
+  if (!lamplight::layoutOn || lineFontId == fontId ||
       renderer.getLineHeight(lineFontId, lineCompression) >= renderer.getLineHeight(fontId, lineCompression)) {
     return 0;
   }
@@ -3441,7 +3441,9 @@ int ChapterHtmlSlimParser::smallLineShift(const int lineFontId) const {
 // a block of body-size or smaller type starts on a whole line.
 void ChapterHtmlSlimParser::alignToLineGrid(const int layoutFontId, const int paddingTop) {
   const int step = renderer.getLineHeight(fontId, lineCompression);
-  if (tableDepth > 0 || step <= 0 || renderer.getLineHeight(layoutFontId, lineCompression) > step) return;
+  if (!lamplight::layoutOn || tableDepth > 0 || step <= 0 ||
+      renderer.getLineHeight(layoutFontId, lineCompression) > step)
+    return;
   int floor = 0;  // what must stay clear above
   if (currentPage && !currentPage->elements.empty()) {
     floor = currentPage->elements.back()->getTag() == TAG_PageLine ? lastLineBottom : currentPageNextY;
@@ -3460,7 +3462,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
   int lineShift = 0;
 #if LAMPLIGHT
-  if (tableDepth == 0) {
+  if (lamplight::layoutOn && tableDepth == 0) {
     lineShift = smallLineShift(lineFontId);
     spacedHeight = std::max(spacedHeight, renderer.getLineHeight(fontId, lineCompression));
   }

@@ -884,6 +884,7 @@ void setup() {
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
 #if LAMPLIGHT
   if (!recoveryFirmwareMode) lamplight::bootBegin(rebootedFromPanic);
+  lamplight::layoutOn = lamplight::enabled();
   if (lamplight::enabled()) {
     // Dark until LampNight writes the right step, so a wake is never brighter than before.
     Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);

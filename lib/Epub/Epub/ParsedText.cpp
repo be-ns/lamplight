@@ -866,7 +866,9 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   }
 
 #if LAMPLIGHT
-  minWordGap = ::scaleSpace((renderer.getLineHeight(fontId, 1.0f) * 215 + 500) / 1000, wordSpacingPercent);
+  minWordGap = lamplight::layoutOn
+                   ? ::scaleSpace((renderer.getLineHeight(fontId, 1.0f) * 215 + 500) / 1000, wordSpacingPercent)
+                   : 0;
   evenLines = false;
 #endif
   isNaturalAlign =
@@ -1618,7 +1620,7 @@ int ParsedText::scaleSpace(const int advance, const uint8_t percent) const {
 void ParsedText::setRaggedIfNarrow(const GfxRenderer& renderer, const int fontId, const int width) {
   constexpr float LETTER_EM = 0.415f;  // average width in English prose, measured in Alegreya
   constexpr float MIN_LETTERS = 32.0f;
-  if (blockStyle.alignment != CssTextAlign::Justify || blockStyle.isRtl || hasRtlWord) return;
+  if (!lamplight::layoutOn || blockStyle.alignment != CssTextAlign::Justify || blockStyle.isRtl || hasRtlWord) return;
   if (static_cast<float>(width) < MIN_LETTERS * LETTER_EM * static_cast<float>(renderer.getLineHeight(fontId, 1.0f))) {
     blockStyle.alignment = CssTextAlign::Left;
   }
@@ -1626,6 +1628,7 @@ void ParsedText::setRaggedIfNarrow(const GfxRenderer& renderer, const int fontId
 
 // Plain left-to-right text. Ruby, right-to-left, shaped scripts and CJK keep the breakers written for them.
 bool ParsedText::canUseTotalFit() const {
+  if (!lamplight::layoutOn) return false;
   if (blockStyle.alignment != CssTextAlign::Justify && blockStyle.alignment != CssTextAlign::Left) return false;
   if (blockStyle.isRtl || hasRtlWord || hasComplexWord || !rubyTexts.empty() || words.size() > 2000) return false;
   for (size_t i = 0; i < words.size(); ++i) {

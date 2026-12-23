@@ -3,6 +3,7 @@
 #if LAMPLIGHT
 
 #include <EpdFontFamily.h>
+#include <Epub/LampLayout.h>
 #include <HalMemory.h>
 #include <TtfEpdFont.h>
 
@@ -39,7 +40,7 @@ class LampFonts {
 
   // The reader's font: true when `family` is the Lamplight text face, which then
   // comes from here in the right ink instead of from its own files.
-  static bool isReaderFamily(std::string_view family) { return family == DAY; }
+  static bool isReaderFamily(std::string_view family) { return lamplight::layoutOn && family == DAY; }
   // Null when the card lacks the files or memory ran out.
   TtfEpdFont* readerFace();
   // Changes when the font files change, and not with the ink.

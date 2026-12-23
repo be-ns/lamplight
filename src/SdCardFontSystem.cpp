@@ -270,7 +270,7 @@ void SdCardFontSystem::handleMissingFamily() const {
 #endif
 #if LAMPLIGHT
   // The default face. The reader uses the built-in font until its files are on the card.
-  if (LampFonts::isReaderFamily(SETTINGS.sdFontFamilyName)) return;
+  if (strcmp(SETTINGS.sdFontFamilyName, LampFonts::DAY) == 0) return;
 #endif
   LOG_DBG("SDFS", "SD font family not found on card: %s (clearing)", SETTINGS.sdFontFamilyName);
   SETTINGS.clearSdFontFamily();

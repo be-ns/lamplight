@@ -15,3 +15,10 @@
 | Below 32 letters a line | Ragged right, at most two hyphens in a row | Justified text needs room to hide its spare space |
 | Right-to-left, CJK, ruby and shaped scripts | Keep CrossPoint's own line breakers | They were written for those scripts |
 | Page caches | Versions are CrossPoint's plus 100 | Neither firmware reads the other's pages from a shared card |
+| Changing between day and night ink | The light moves first; the page follows with one fast refresh once it has settled and no finger is on the glass | One change at a time, no flash |
+| Day and night fonts | Same font ids, whole files kept in memory | A Night tap never lays the page out again and never waits for the card |
+| Gray edges at Night | Off | A gray pass is a second flash in the dark |
+| Baselines | Body text always starts on a whole line. Margins round to the nearest line, up when something is in the way | Pages match front to back, and small book margins do not open empty lines |
+| Small headings and captions | Take a whole body line and share its baseline | The rhythm of the page stays |
+| Night and Display fonts | Not offered in font lists | They are weights of one face, not choices |
+| Fonts missing from the card | The choice is kept and Noto Sans stands in | Copying the fonts later just works |

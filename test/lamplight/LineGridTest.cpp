@@ -202,4 +202,14 @@ TEST_F(LineGridTest, DropCapUsesTheFontOfItsOwnRule) {
   expectSharedBaselines();
 }
 
+// Safe mode sets the page the way CrossPoint does.
+TEST_F(LineGridTest, SafeModeLeavesTheGrid) {
+  lamplight::layoutOn = false;
+  layOut("<p>One.</p><h2>Heading</h2><p>Two.</p>", "h2 { font-size: 0.67em; margin: 1.3em 0 0 0; }");
+  lamplight::layoutOn = true;
+  const auto all = lines();
+  ASSERT_EQ(all.size(), 3u);
+  EXPECT_EQ(all[2].y, all[1].y + 23);
+}
+
 }  // namespace

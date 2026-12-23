@@ -1801,13 +1801,18 @@ void EpubReaderActivity::renderBook() {
     return;
   }
 
-  auto [orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft] = PageFrame::of(renderer);
+  const PageFrame frame = PageFrame::of(renderer);
+  const int orientedMarginTop = frame.top;
+  const int orientedMarginRight = frame.right;
+  int orientedMarginBottom = frame.bottom;
+  const int orientedMarginLeft = frame.left;
 
-#if !LAMPLIGHT
   const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
 
-  if (automaticPageTurnActive &&
-      (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
+  if (frame.holdsFolio) {
+    // The bottom margin is complete.
+  } else if (automaticPageTurnActive &&
+             (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
     orientedMarginBottom +=
         SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   } else {
@@ -1817,7 +1822,6 @@ void EpubReaderActivity::renderBook() {
                                : statusBarHeight;
     orientedMarginBottom += SETTINGS.screenMargin + statusLane;
   }
-#endif
 
   const uint16_t viewportWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
   const uint16_t viewportHeight = renderer.getScreenHeight() - orientedMarginTop - orientedMarginBottom;

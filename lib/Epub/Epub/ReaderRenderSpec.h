@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+#include "LampLayout.h"
+
 // Which book-embedded (@font-face) fonts replace the reader font. Accents keeps the
 // reader font wherever the book uses its body font.
 enum class PublisherFonts : uint8_t { Off = 0, Accents = 1, All = 2 };
@@ -41,11 +43,11 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   };
   // Bump when the same spec values lay out differently, so old clipping word ranges stop matching.
 #if LAMPLIGHT
-  constexpr uint32_t LAYOUT_SIGNATURE_VERSION = 103;
+  mix(lamplight::layoutOn ? 103 : 102);
 #else
   constexpr uint32_t LAYOUT_SIGNATURE_VERSION = 2;
-#endif
   mix(LAYOUT_SIGNATURE_VERSION);
+#endif
   mix(static_cast<uint32_t>(spec.fontId));
   mix(static_cast<uint32_t>(spec.lineCompression * 1000.0f));
   mix(spec.extraParagraphSpacing);
