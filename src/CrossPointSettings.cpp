@@ -18,6 +18,7 @@
 #include "ReaderLineSpacing.h"
 #include "SettingsList.h"
 #include "fontIds.h"
+#include "lamplight/LampDefaults.h"
 #include "util/ParagraphIndentMigration.h"
 #include "util/PluginLocations.h"
 
@@ -34,6 +35,10 @@ void copyToField(char* dest, const char* src, const size_t maxLen) {
 }
 
 }  // namespace
+
+#if LAMPLIGHT
+CrossPointSettings::CrossPointSettings() { lamplight::applyDefaults(*this); }
+#endif
 
 void CrossPointSettings::validateFrontButtonMapping(CrossPointSettings& settings) {
   const uint8_t mapping[] = {settings.frontButtonBack, settings.frontButtonConfirm, settings.frontButtonLeft,
@@ -296,24 +301,6 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
   }
 
-#if LAMPLIGHT
-  // A file CrossPoint wrote holds its defaults for everything never touched. The first time,
-  // give those Lamplight's defaults; anything that differs was a choice and stays.
-  if (doc["lamplight"].isNull()) {
-    const auto action = [](const HomeButtonAction a) { return static_cast<uint8_t>(a); };
-    const bool untouchedKeys = homeButtonTapAction == action(HomeButtonAction::Home) &&
-                               homeButtonDoubleTapAction == action(HomeButtonAction::ToggleFrontlight) &&
-                               homeButtonLongPressAction == action(HomeButtonAction::ReaderMenu);
-    if (untouchedKeys || doc["homeButtonLongPressAction"].isNull()) {
-      homeButtonTapAction = action(HomeButtonAction::NightLight);
-      homeButtonDoubleTapAction = action(HomeButtonAction::Ignore);
-      homeButtonLongPressAction = action(HomeButtonAction::Home);
-    }
-    edgeLightSwipes = 1;
-    needsResave = true;
-  }
-#endif
-
   // SD card font family name — not in SettingsList, load manually
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
@@ -331,6 +318,12 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
         break;
     }
   }
+#if LAMPLIGHT
+  if (doc["lamplight"].isNull()) {
+    lamplight::adoptSettings(s);
+    needsResave = true;
+  }
+#endif
   if (storedFontFamily != STORED_NOTOSANS) needsResave = true;
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, load manually
   copyToField(dictionaryName, doc["dictionaryName"] | "", sizeof(dictionaryName));

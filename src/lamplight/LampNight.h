@@ -23,6 +23,9 @@ class LampNight : public PersistableStore<LampNight> {
   // Saves a pending change now, before a restart or before USB takes the card.
   void flush();
   bool isNight() const { return state.isNight; }
+  // True once after each change between day and night, when the light has stopped
+  // moving: the page then follows in the other ink.
+  bool takeInkChange();
 
   static const char* getFilePath() { return "/.crosspoint/lamplight/light.json"; }
   void toJson(JsonDocument& doc) const;
@@ -44,6 +47,8 @@ class LampNight : public PersistableStore<LampNight> {
   lamplight::LightOutput written;
   bool active = false;
   bool unsaved = false;
+  bool steady = true;
+  bool inkIsNight = false;
   uint32_t changedAt = 0;
 };
 

@@ -13,6 +13,7 @@
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
+#include "lamplight/LampFonts.h"
 
 namespace ReaderUtils {
 
@@ -185,6 +186,23 @@ inline bool isTouchMenuGesture(const GfxRenderer& renderer, const MappedInputMan
   return isTouchMenuTap(renderer, input);
 }
 
+// Night ink is drawn in pure black and white: no gray pass, so no second flash.
+inline bool grayText() {
+#if LAMPLIGHT
+  if (LAMP_FONTS.nightInk()) return false;
+#endif
+  return SETTINGS.textAntiAliasing;
+}
+
+// Fast page turns between two cleaning refreshes. The clean one flashes, so it
+// comes half as often at night.
+inline int pagesPerCleaning() {
+#if LAMPLIGHT
+  if (LAMP_FONTS.nightInk()) return 2 * SETTINGS.getRefreshFrequency();
+#endif
+  return SETTINGS.getRefreshFrequency();
+}
+
 // One helper, blocking or deferred: the async form starts the refresh and
 // returns so the caller can overlap CPU work with the panel's refresh time.
 // Async callers must not touch the framebuffer until
@@ -198,7 +216,7 @@ inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntil
     renderer.displayBuffer(mode);
   }
   if (pagesUntilFullRefresh <= 1) {
-    pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+    pagesUntilFullRefresh = pagesPerCleaning();
   } else {
     pagesUntilFullRefresh--;
   }
@@ -217,7 +235,7 @@ inline void displayBaseWithRefreshCycle(const GfxRenderer& renderer, int& pagesU
   const auto mode = (pagesUntilFullRefresh <= 1) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
   renderer.displayGrayscaleBase(mode);
   if (pagesUntilFullRefresh <= 1) {
-    pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+    pagesUntilFullRefresh = pagesPerCleaning();
   } else {
     pagesUntilFullRefresh--;
   }

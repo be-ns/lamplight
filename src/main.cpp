@@ -58,6 +58,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "lamplight/LampBoot.h"
+#include "lamplight/LampFonts.h"
 #include "lamplight/LampNight.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -888,6 +889,7 @@ void setup() {
     Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
     LAMP_NIGHT.begin(isSilentReboot ? silentRebootLightOn : SETTINGS.frontlightRestoreOnWake != 0,
                      SETTINGS.frontlightOn != 0, SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth);
+    LAMP_FONTS.useInk(renderer, LAMP_NIGHT.isNight());
   } else {
     // Recovery and safe mode start dark: CrossPoint's saved light can be far brighter than Night was.
     Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
@@ -1036,6 +1038,10 @@ void loop() {
   if (mappedInputManager.homeButtonAction() == HomeButtonAction::NightLight) LAMP_NIGHT.toggleNight();
   lamplight::bootTick(activityManager.isCrashReport());
   LAMP_NIGHT.tick();
+  // Not while a finger still moves the light.
+  int touchX = 0;
+  int touchY = 0;
+  if (!mappedInputManager.isScreenTouchHeld(touchX, touchY) && LAMP_NIGHT.takeInkChange()) activityManager.inkChanged();
 #endif
 
   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
@@ -1241,6 +1247,14 @@ void loop() {
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
+#if LAMPLIGHT
+  constexpr unsigned long FONT_PRELOAD_IDLE_MS = 1500;
+  if (!LAMP_FONTS.isLoaded() && millis() - lastInputTime >= FONT_PRELOAD_IDLE_MS &&
+      activityManager.isNightLightScreen()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) LAMP_FONTS.preload();
+  }
+#endif
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
       (debugWebServer && debugWebServer->isRunning())) {

@@ -24,6 +24,7 @@ void LampNight::begin(const bool restoreLight, const bool savedOn, const uint8_t
     state.lightOn = false;
   }
   active = true;
+  inkIsNight = state.isNight;
   fade.jump(state.output());
   write(fade.target());
 }
@@ -46,7 +47,14 @@ void LampNight::tick() {
   const lamplight::LightOutput out = fade.at(now);
   if (out != written) write(out);
   // No card writes during a fade: they would stall it.
-  if (fade.settle(now) && unsaved && now - changedAt >= SAVE_DELAY_MS) save();
+  steady = fade.settle(now);
+  if (steady && unsaved && now - changedAt >= SAVE_DELAY_MS) save();
+}
+
+bool LampNight::takeInkChange() {
+  if (!active || !steady || inkIsNight == state.isNight) return false;
+  inkIsNight = state.isNight;
+  return true;
 }
 
 void LampNight::flush() {

@@ -25,6 +25,9 @@
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampFonts.h"
+#include "lamplight/LampNight.h"
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/UsbDriveActivity.h"
@@ -89,6 +92,9 @@ void ActivityManager::renderTaskLoop() {
       // Night mode is a global output polarity applied to every activity.
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
+#if LAMPLIGHT
+      LAMP_FONTS.useInk(renderer, lamplight::enabled() && LAMP_NIGHT.isNight());
+#endif
       const uint32_t renderingVisit = screenVisit;
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
@@ -467,6 +473,10 @@ bool ActivityManager::isForegroundHomeShown() const {
 #if LAMPLIGHT
 bool ActivityManager::isNightLightScreen() const {
   return currentActivity && (currentActivity->isReaderActivity() || currentActivity->isHomeActivity());
+}
+
+void ActivityManager::inkChanged() {
+  if (currentActivity && currentActivity->followsInk()) requestUpdate();
 }
 
 bool ActivityManager::isCrashReport() const { return currentActivity && currentActivity->name == "Crash"; }

@@ -16,7 +16,11 @@
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
  private:
   // Private constructor for singleton
+#if LAMPLIGHT
+  CrossPointSettings();  // starts from lamplight/LampDefaults.h
+#else
   CrossPointSettings() = default;
+#endif
 
   friend class PersistableStore<CrossPointSettings>;
 
@@ -295,15 +299,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Power double click (see hasPowerDoubleClick()); Ignore disables the
   // single-click delay.
   uint8_t doublePwrBtn = defaultDoublePwrBtn();
-#if LAMPLIGHT
-  uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::NightLight);
-  uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::Ignore);
-  uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::Home);
-#else
   uint8_t homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);
   uint8_t homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ToggleFrontlight);
   uint8_t homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);
-#endif
   // EPUB reading orientation settings
   // 0 = portrait (default), 1 = landscape clockwise, 2 = inverted, 3 = landscape counter-clockwise
   uint8_t orientation = PORTRAIT;
@@ -416,21 +414,13 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Frontlight quick-panel state. Category-less SettingsList entries persist
   // these without adding them to the regular Settings screen.
   uint8_t frontlightBrightness = 60;
-#if LAMPLIGHT
-  uint8_t frontlightWarmth = 60;
-#else
   uint8_t frontlightWarmth = 50;  // 0 = cool .. 100 = warm
-#endif
   uint8_t frontlightOn = 0;
   // Restore the saved on/off state after a normal boot or wake. Brightness and
   // warmth are always remembered even when this is disabled.
   uint8_t frontlightRestoreOnWake = 1;
   // Slide along the left/right screen edge to set frontlight brightness/warmth.
-#if LAMPLIGHT
-  uint8_t edgeLightSwipes = 1;
-#else
   uint8_t edgeLightSwipes = 0;
-#endif
   // What the slide switch controls (boards with one): frontlight on/off or
   // night mode. The switch's position is applied at boot and on each change.
   enum SLIDE_SWITCH_ACTION : uint8_t {

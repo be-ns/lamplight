@@ -21,6 +21,7 @@
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
+#include "lamplight/LampFonts.h"
 
 // Out-of-line ctor/dtor: TtfEpdFont is complete here, so unique_ptr<TtfEpdFont>
 // can be constructed/destroyed. (Declared in the header where it is only
@@ -205,7 +206,11 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
         // Vector (.ttf/.otf) families load through the FreeInkFont path; the
         // .cpfont manager below rejects them ("Invalid magic bytes") and would
         // wipe the user's selection on every boot.
-        loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, /*setupFallbacks=*/false);
+#if LAMPLIGHT
+        // The Lamplight face waits for the reader, when it is known which ink to load.
+        if (!LampFonts::isReaderFamily(family->name))
+#endif
+          loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, /*setupFallbacks=*/false);
       } else
 #endif
           if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
@@ -262,6 +267,10 @@ void SdCardFontSystem::handleMissingFamily() const {
     LOG_DBG("SDFS", "SD font scan incomplete; keeping selection: %s", SETTINGS.sdFontFamilyName);
     return;
   }
+#endif
+#if LAMPLIGHT
+  // The default face. The reader uses the built-in font until its files are on the card.
+  if (LampFonts::isReaderFamily(SETTINGS.sdFontFamilyName)) return;
 #endif
   LOG_DBG("SDFS", "SD font family not found on card: %s (clearing)", SETTINGS.sdFontFamilyName);
   SETTINGS.clearSdFontFamily();
@@ -459,6 +468,9 @@ int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointS
 void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
   unloadTtf(renderer);
+#endif
+#if LAMPLIGHT
+  LAMP_FONTS.release(renderer);
 #endif
   unloadCpfonts(renderer);
   applyUiFont(renderer, "");
@@ -953,6 +965,37 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
   }
 }
 
+#if LAMPLIGHT
+bool SdCardFontSystem::loadLampFamily(GfxRenderer& renderer, const uint8_t size, const bool setupFallbacks) {
+  TtfEpdFont* face = LAMP_FONTS.readerFace();
+  if (!face) return false;
+  ttf_ = makeUniqueNoThrow<TtfEpdFont>();
+  if (!ttf_ ||
+      !ttf_->loadVariantOf(*face, size, /*twoBit=*/true, /*glyphCacheBytes=*/1024 * 1024, /*maxGlyphs=*/4096)) {
+    LOG_ERR("SDFS", "Could not load the Lamplight text face");
+    ttf_.reset();
+    return false;
+  }
+  ttf_->build(" ");
+  // The same id in both inks: cached chapters stay valid.
+  ttfFontId_ = computeTtfFontId(LampFonts::DAY, LAMP_FONTS.readerKey(), size);
+  renderer.insertFont(ttfFontId_, ttf_->family());
+  renderer.registerTtfFont(ttfFontId_, ttf_.get());
+  ttfFamily_ = LampFonts::DAY;
+  ttfPointSize_ = size;
+  if (setupFallbacks) setupTtfUiFallbacks(renderer);
+  return true;
+}
+
+void SdCardFontSystem::reloadLampFont(GfxRenderer& renderer) {
+  if (!ttf_ || !LampFonts::isReaderFamily(ttfFamily_)) return;
+  const uint8_t size = ttfPointSize_;
+  const bool hadFallbacks = !ttfUiIds_.empty();
+  unloadTtf(renderer);
+  loadLampFamily(renderer, size, hadFallbacks);
+}
+#endif
+
 void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
                                      const bool registryWasDirty, const bool setupFallbacks) {
   // Keep sizes inherited from other families within the selectable vector range.
@@ -974,6 +1017,14 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   const bool havePsram = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > 0;
   const size_t cacheBytes = havePsram ? 1024 * 1024 : 32 * 1024;
   const uint16_t maxGlyphs = havePsram ? 4096 : 768;
+
+#if LAMPLIGHT
+  if (LampFonts::isReaderFamily(family.name)) {
+    unloadTtf(renderer);
+    if (registryWasDirty) LAMP_FONTS.release(renderer);
+    if (loadLampFamily(renderer, size, setupFallbacks)) return;
+  }
+#endif
 
   // Same family, only the reader size changed (size preview): the open style
   // sources and the size-independent UI fallbacks don't need rebuilding — just
