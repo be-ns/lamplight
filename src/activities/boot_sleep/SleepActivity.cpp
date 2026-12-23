@@ -31,6 +31,8 @@
 #include "fontIds.h"
 #include "images/Logo120.h"
 #include "images/MoonIcon.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampCover.h"
 
 namespace {
 // Metalio: B/W sleep images use the full 0xF7 waveform instead of HALF (two
@@ -40,6 +42,18 @@ constexpr auto kSleepClean = HalDisplay::FULL_REFRESH;
 #else
 constexpr auto kSleepClean = HalDisplay::HALF_REFRESH;
 #endif
+
+// Lamplight goes to sleep with one refresh: no popup, and no white screen before the picture.
+bool withOneRefresh() {
+#if LAMPLIGHT
+  return lamplight::enabled();
+#else
+  return false;
+#endif
+}
+
+// The popup covers the wait for a measurement of the panel, which takes 9 s and needs USB power.
+bool showsPopup() { return !withOneRefresh() || gpio.isUsbConnected(); }
 
 // The absolute gray paint has no base pass. On Metalio the prior screen shows
 // through it after the panel sits unpowered, so clean with 0xF7 first.
@@ -765,7 +779,7 @@ void SleepActivity::onEnter() {
     if (APP_STATE.lastSleepFromReader) {
       ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
     }
-    drawSleepPopupPreservingFrame(renderer);
+    if (showsPopup()) drawSleepPopupPreservingFrame(renderer);
     if (APP_STATE.lastSleepFromReader) {
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
     }
@@ -781,7 +795,9 @@ void SleepActivity::onEnter() {
   }
 
   // Show popup with reader orientation only when going to sleep from reader
-  if (APP_STATE.lastSleepFromReader) {
+  if (!showsPopup()) {
+    renderer.setOrientation(GfxRenderer::Orientation::Portrait);
+  } else if (APP_STATE.lastSleepFromReader) {
     ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
     GUI.drawPopup(renderer, tr(STR_ENTERING_SLEEP));
     renderer.setOrientation(GfxRenderer::Orientation::Portrait);
@@ -879,7 +895,17 @@ void SleepActivity::renderCustomSleepScreen() const {
 // the multi-flash GC waveform (0xF7) that FULL_REFRESH selects (#2471's blinking
 // complaint), except on Metalio.
 void SleepActivity::renderDefaultSleepScreen() const {
-  if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
+#if LAMPLIGHT
+  const bool logoChosen = SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::DARK ||
+                          SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT;
+  if (lamplight::enabled() && !logoChosen) {
+    RenderLock lock;
+    lamplight::drawTypesetCover(renderer, APP_STATE.openEpubPath);
+    renderer.displayBuffer(kSleepClean);
+    return;
+  }
+#endif
+  if (!withOneRefresh() && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
       SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
     renderBlankSleepScreen();
   }
@@ -906,14 +932,21 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   const auto placement = calculateBitmapPlacement(bitmap.getWidth(), bitmap.getHeight(), renderer);
   const int x = placement.x;
   const int y = placement.y;
-  const float cropX = placement.cropX;
-  const float cropY = placement.cropY;
+  float cropX = placement.cropX;
+  float cropY = placement.cropY;
+#if LAMPLIGHT
+  if (lamplight::enabled()) {
+    // Half a pixel more, or rounding makes the picture one line smaller than the screen.
+    if (cropX > 0) cropX += 0.5f / static_cast<float>(bitmap.getWidth());
+    if (cropY > 0) cropY += 0.5f / static_cast<float>(bitmap.getHeight());
+  }
+#endif
 
   LOG_DBG("SLP", "bitmap %d x %d, screen %d x %d", bitmap.getWidth(), bitmap.getHeight(), pageWidth, pageHeight);
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
   if (!preserveBackground) {
     // Keep the popup visible through cover generation, then clean to white to prevent ghosting.
-    if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
+    if (!withOneRefresh() && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       renderBlankSleepScreen();
     }
     renderer.clearScreen();

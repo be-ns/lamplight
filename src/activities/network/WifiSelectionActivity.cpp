@@ -16,6 +16,7 @@
 #include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "lamplight/LampBoot.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -778,6 +779,10 @@ void WifiSelectionActivity::render(RenderLock&&) {
   // so 32 truncated it. See ClockSyncActivity for the same class of bug.
   char countStr[64];
   snprintf(countStr, sizeof(countStr), tr(STR_NETWORKS_FOUND), realNetworkCount);
+#if LAMPLIGHT
+  const bool counted = state != WifiSelectionState::SCANNING && state != WifiSelectionState::AUTO_CONNECTING;
+  if (lamplight::enabled() && !counted) countStr[0] = '\0';
+#endif
   // drawHeader self-insets by the board's viewable margins, so it takes the
   // full-width rect at metrics.topPadding that every other caller uses; the
   // safe-area `screen` would inset it twice.

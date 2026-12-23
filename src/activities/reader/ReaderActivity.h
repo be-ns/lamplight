@@ -22,6 +22,13 @@ class ReaderActivity : public Activity {
   ReaderSession readerSession;
   std::atomic<bool> pageRendered{false};
   bool bookRemembered = false;
+#if LAMPLIGHT
+  bool dropOnExit = false;
+  bool endNoted = false;                // the shelf knows that this book is finished
+  std::atomic<bool> endReached{false};  // the render task is done with the end of the book
+  void showFinish();
+  virtual void goToPassage(const ProgressChangeResult&) {}
+#endif
   void markPageRendered() { pageRendered.store(true, std::memory_order_release); }
   void rememberBookOnceRendered();
 

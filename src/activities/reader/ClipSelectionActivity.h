@@ -5,7 +5,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -13,6 +15,7 @@
 #include "activities/Activity.h"
 #include "components/OptionPopup.h"
 #include "components/themes/BaseTheme.h"
+#include "lamplight/LampPen.h"
 #include "util/WordSelectionInput.h"
 
 class ClipSelectionActivity final : public Activity {
@@ -39,10 +42,22 @@ class ClipSelectionActivity final : public Activity {
   // Restore a previous selection (page offsets relative to the first page) on enter.
   void setInitialSelection(const Selection& selection) { initialSelection = selection; }
 
+#if LAMPLIGHT
+  // Draws what a page shows besides its words. The folio makes room for Keep and Look up.
+  using PageExtras = std::function<void(const Page& page, int pageOffset, bool withFolio)>;
+  // The hold on a word goes on as a drag that selects, and the page stays as it is.
+  void goOnFromHold(PageExtras extras) { pageExtras = std::move(extras); }
+  // Whether this point is in a line of text.
+  static bool onText(const GfxRenderer& renderer, const Page& page, int fontId, int x, int y);
+#endif
+
   void onEnter() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool handleHomeGesture() override;
+#if LAMPLIGHT
+  void inkChanged() override { requestUpdate(); }
+#endif
 
  private:
   struct WordBox {
@@ -61,7 +76,11 @@ class ClipSelectionActivity final : public Activity {
     bool discretionaryHyphen = false;
   };
 
+#if LAMPLIGHT
+  static constexpr size_t MAX_SELECTABLE_WORDS = 800;  // 4 KB, as much as a passage holds
+#else
   static constexpr size_t MAX_SELECTABLE_WORDS = 240;
+#endif
 
   bool extractWords();
   size_t pageCount() const { return borrowedPages.empty() ? pages.size() : borrowedPages.size(); }
@@ -76,6 +95,7 @@ class ClipSelectionActivity final : public Activity {
   bool selectionContains(int x, int y) const;
   int nextPageStartIndexForTouchDrag() const;
   bool isWithinCurrentPageEndDwellSlop(int x, int y) const;
+  void extendByDwell(int x, int y);
   void moveVertical(int direction);
   void selectIndex(int index);
   void moveToPage(int pageOffset);
@@ -130,4 +150,24 @@ class ClipSelectionActivity final : public Activity {
   int lastRenderedPageOffset = -1;
   int lastRenderedTextOffset = 0;
   int lastRenderedTextXOffset = 0;
+
+#if LAMPLIGHT
+  void loopFromHold();
+  void renderFromHold();
+  struct Point {
+    int x = 0;
+    int y = 0;
+  };
+  static int distance(const Point& a, const Point& b);
+  bool grab(const Point& at);
+  Point end(bool first) const;  // where the selection starts or ends
+  LampRect choice(int index) const;
+  static constexpr int CHOICES = 2;  // Keep, Look up
+
+  PageExtras pageExtras;  // set: the selection began with a hold in Lamplight
+  // What the finger did while the panel was busy with the last refresh.
+  Point finger;
+  std::optional<Point> pressed;
+  std::optional<Point> tapped;
+#endif
 };

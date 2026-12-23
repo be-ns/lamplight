@@ -53,7 +53,7 @@ class Epub {
   bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip) const;
-  bool parseTocNavFile(ZipFile* sharedZip) const;
+  bool parseTocNavFile(ZipFile* sharedZip, std::string* textReferenceHref) const;
   void discoverCssFilesFromZip(ZipFile* sharedZip = nullptr);
   CssParser::ParseResult parseCssFiles(CssParser::CacheStatus existingCacheStatus) const;
 

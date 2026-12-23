@@ -6,26 +6,37 @@ import re
 WIDTH, HEIGHT = 424, 684
 LINE = 34
 PICTURE_HEIGHT = 640
+# The display face in an EPUB is drawn larger than its size says by this much. The reader's line step follows
+# the size, and it would put more room between the capitals of a title than the design has.
+DISPLAY = 1.25
 
 STYLE = """\
 @font-face { font-family: LamplightDisplay; src: url(fonts/Display-Regular.ttf); }
+@font-face { font-family: LamplightLabel; src: url(fonts/Label.ttf); }
 p { margin: 0; text-indent: 1em; }
 p.first { text-indent: 0; }
 p.first::first-letter { font-family: LamplightDisplay; initial-letter: 3; }
 p.open { text-indent: 0; }
-h2 { font-size: 0.67em; font-weight: bold; text-transform: uppercase; text-align: left; margin: 1.3em 0 0 0; }
-h3 { font-size: 1em; font-weight: bold; text-align: left; margin: 1em 0 0 0; }
-h4 { font-size: 1em; font-weight: normal; font-style: italic; text-align: center; margin: 0.5em 0 0 0; }
+h2 { font-size: 0.67em; font-weight: bold; text-transform: uppercase; text-align: left; text-indent: 0; margin: 1.3em 0 0 0; }
+h3 { font-size: 1em; font-weight: bold; text-align: left; text-indent: 0; margin: 1em 0 0 0; }
+h4 { font-size: 1em; font-weight: normal; font-style: italic; text-align: center; text-indent: 0; margin: 0.5em 0 0 0; }
+hr { margin: 1em 0; }
 blockquote { margin: 0.5em 1em; }
-div.opener { page-break-after: always; text-align: center; border-top: 3px double; border-bottom: 3px double; }
-p.big { font-family: LamplightDisplay; font-size: 2.27em; text-transform: uppercase; text-indent: 0; }
-p.mid { font-family: LamplightDisplay; font-size: 1.67em; text-transform: uppercase; text-indent: 0; }
-p.small { font-family: LamplightDisplay; font-size: 0.93em; text-transform: uppercase; text-indent: 0; }
-p.standfirst { font-style: italic; text-align: center; text-indent: 0; margin: 0.5em 0 0 0; }
-p.byline { text-align: center; text-indent: 0; }
-p.facts { font-size: 0.8em; text-align: center; text-indent: 0; margin: 0 0 0.3em 0; }
-p.caption { font-style: italic; text-align: center; text-indent: 0; }
-p.source { text-indent: 0; margin: 0.5em 0 0 0; }
+div.opener { page-break-after: always; text-align: center; }
+div.narrow { margin: 0 64px; padding: 0 64px; }
+p.thick { border-top: 2px solid; }
+p.thin { border-top: 1px solid; }
+p.short { border-top: 1px solid; margin: 0 39px 0 40px; }
+p.label { font-family: LamplightLabel; font-size: 1.067em; text-transform: uppercase; text-align: center; text-indent: 0; }
+p.title { font-family: LamplightDisplay; text-transform: uppercase; text-align: center; text-indent: 0; }
+p.standfirst { font-size: 1.067em; font-style: italic; text-align: center; text-indent: 0; }
+p.lamp { margin: 0 20px; text-indent: 0; }
+p.little { margin: 0 47px 0 48px; text-indent: 0; }
+p.byline { font-weight: bold; font-style: italic; text-align: center; text-indent: 0; }
+th, td { font-size: 0.867em; }
+table.facts td { font-size: 0.867em; font-style: italic; text-align: center; padding: 1px 5px 8px 5px; }
+p.caption { font-style: italic; text-align: center; text-indent: 0; margin: 0 0 1em 0; }
+p.source { text-align: left; text-indent: 0; }
 ol.counted { list-style-type: none; }
 div.plate { page-break-before: always; page-break-after: always; }
 img { width: 100%; }

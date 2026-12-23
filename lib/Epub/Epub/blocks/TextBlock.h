@@ -71,6 +71,13 @@ class TextBlock final : public Block {
   // Serialized flags byte.
   static constexpr uint8_t FLAG_FOCUS = 1;
   static constexpr uint8_t FLAG_DISPLAY = 2;
+#if LAMPLIGHT
+  static constexpr uint8_t FLAG_RULE = 4;
+  bool ruleAbove = false;
+#else
+  static constexpr uint8_t FLAG_RULE = 0;
+  static constexpr bool ruleAbove = false;
+#endif
 
   uint16_t numWords = 0;
   uint16_t paragraphStartWord = UINT16_MAX;  // Visual index of the paragraph's first logical word.
@@ -146,6 +153,12 @@ class TextBlock final : public Block {
   int wordYOffset(const GfxRenderer& renderer, int sectionFontId, uint16_t i) const;
   // Extra height the line needs beyond its block font for taller words.
   int extraAscent(const GfxRenderer& renderer, int sectionFontId) const;
+#if LAMPLIGHT
+  // The short rule above a section's heading. It belongs to the line, so it moves along to another page.
+  void setRuleAbove() { ruleAbove = true; }
+  // How far the letters of those larger words reach above the baseline.
+  int largerWordsTop(const GfxRenderer& renderer, int sectionFontId) const;
+#endif
   bool isEmpty() override { return numWords == 0; }
   bool valid() const { return isValid; }
   uint16_t wordCount() const { return numWords; }
@@ -183,6 +196,9 @@ class TextBlock final : public Block {
   int getRubyShift(int ascender) const { return hasRuby() ? (ascender / 2) : 0; }
   const std::vector<std::string>& getRubyTexts() const { return rubyTexts; }
   std::vector<LinkSpan> takeLinkSpans() { return std::move(linkSpans); }
+#if LAMPLIGHT
+  const std::vector<LinkSpan>& getLinkSpans() const { return linkSpans; }
+#endif
 
   void render(const GfxRenderer& renderer, int fontId, int x, int y) const;
   BlockType getType() override { return TEXT_BLOCK; }

@@ -6,9 +6,18 @@
 #include <iterator>
 
 #include "CrossPointSettings.h"
+#include "lamplight/LampBoot.h"
 
 // Option labels for settings that more than one screen offers. A setting is
 // stored as an index into its array, so keep the stored value order.
+
+// Night is the lowest light in Lamplight, so the inverted page needs another name there.
+inline StrId invertedPageName() {
+#if LAMPLIGHT
+  if (lamplight::enabled()) return StrId::STR_LAMP_INVERT;
+#endif
+  return StrId::STR_NIGHT_MODE;
+}
 
 inline constexpr StrId ORIENTATION_IDS[] = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW,
                                             StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW};

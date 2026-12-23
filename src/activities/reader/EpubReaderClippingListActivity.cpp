@@ -14,6 +14,8 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/screens/LampQrScreen.h"
 
 namespace fui = freeink::ui;
 
@@ -72,13 +74,25 @@ void EpubReaderClippingListActivity::openSelected() {
   if (confirmPopup.isActive() || nav.selected < 0 || nav.selected >= listCount()) return;
   const Clipping* clipping = CLIPPINGS.clippingAt(static_cast<size_t>(nav.selected));
   if (!clipping) return;
-  static constexpr StrId OPTIONS[] = {StrId::STR_OPEN, StrId::STR_GO_TO_PASSAGE};
+  StrId options[3] = {StrId::STR_OPEN, StrId::STR_GO_TO_PASSAGE};
   const bool anchored = clipping->startOffset != UINT32_MAX && clipping->endOffset != UINT32_MAX;
-  confirmPopup.show(StrId::STR_CLIPPINGS, OPTIONS, anchored ? 2 : 1, 0, [this](const int index) {
+  int count = anchored ? 2 : 1;
+  int qr = -1;
+#if LAMPLIGHT
+  if (lamplight::enabled()) options[qr = count++] = StrId::STR_LAMP_SHOW_QR;
+#endif
+  confirmPopup.show(StrId::STR_CLIPPINGS, options, count, 0, [this, qr](const int index) {
     if (index == 0) {
       readSelected();
       return;
     }
+#if LAMPLIGHT
+    if (index == qr) {
+      auto code = LampQrScreen::ofPassage(renderer, mappedInput, static_cast<size_t>(nav.selected));
+      if (code) startActivityForResult(std::move(code), [this](const ActivityResult&) { requestUpdate(); });
+      return;
+    }
+#endif
     const Clipping* selectedClipping = CLIPPINGS.clippingAt(static_cast<size_t>(nav.selected));
     if (!selectedClipping) return;
     ProgressChangeResult result;

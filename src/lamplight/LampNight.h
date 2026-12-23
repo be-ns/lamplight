@@ -23,6 +23,36 @@ class LampNight : public PersistableStore<LampNight> {
   // Saves a pending change now, before a restart or before USB takes the card.
   void flush();
   bool isNight() const { return state.isNight; }
+  bool present() const { return active; }
+  // Pages are drawn in the stronger night ink. Also while the lowest light is chosen.
+  bool nightInk() const { return state.isNight || previewing; }
+  // The page is white on black now. Not CrossPoint's switch alone: there is one for the night too.
+  bool whiteOnBlack() const;
+  void toggleWhiteOnBlack();
+
+  // What the light sheet shows and changes. A change by hand always means day.
+  lamplight::LightOutput shown() const { return state.output(); }
+  uint8_t dayStep() const { return state.dayStep; }
+  // The chosen one: the light can still have Night's color.
+  uint8_t dayWarmth() const { return state.warmth; }
+  void setByHand(const lamplight::LightOutput& light);
+  // The level the light comes on with, chosen while it is off (the web settings page).
+  void chooseForLater(uint8_t percent, uint8_t warmth);
+
+  // "Your lowest light": shows a step without choosing it, until `endPreview`.
+  void preview(uint8_t step);
+  void endPreview();
+  uint8_t floorStep() const { return state.nightFloorStep; }
+  void setFloor(uint8_t step);
+  // True once, the first time Night is on. The reader may then choose the lowest light.
+  bool takeFloorQuestion();
+
+  bool isSteady() const { return state.steady; }
+  void setSteady(bool steady);
+
+  // True once when the light has stopped moving and the page was last drawn in the
+  // other ink. It then follows.
+  bool takeInkChange(bool drawnAtNight);
 
   static const char* getFilePath() { return "/.crosspoint/lamplight/light.json"; }
   void toJson(JsonDocument& doc) const;
@@ -44,6 +74,9 @@ class LampNight : public PersistableStore<LampNight> {
   lamplight::LightOutput written;
   bool active = false;
   bool unsaved = false;
+  bool steady = true;
+  bool inkAsked = false;  // since the last change between day and night
+  bool previewing = false;
   uint32_t changedAt = 0;
 };
 

@@ -23,3 +23,114 @@ jobs:
 
       - name: Test press
         run: python3 -m unittest discover -s tools/test -p "test_press*.py"
+
+  simulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_MAXSIZE: 500M
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install the compiler and the Python libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib ninja-build ccache
+          pip install -r tools/press/requirements.txt
+
+      # The simulator compiles the libraries of the X4 Pro firmware, with the patches that its build applies.
+      # They only change with these files, so PlatformIO is needed only then.
+      - name: Cache the patched libraries
+        id: libraries
+        uses: actions/cache@v4
+        with:
+          path: .pio/libdeps/x4pro
+          key: lampsim-libdeps-v1-${{ hashFiles('platformio.ini', 'scripts/patch_*.py', 'scripts/*_patches/**') }}
+
+      - name: Install uv
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+          enable-cache: false
+
+      - name: Install PlatformIO Core
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: |
+          # The same versions as in ci.yml, which says why each is here.
+          uv pip install --system -U https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.1.19.zip
+          uv pip install --system -U "littlefs-python>=0.16.0" "fatfs-ng>=0.1.14" "pyyaml>=6.0.2" \
+            "rich-click>=1.8.6" "zopfli>=0.2.2" "intelhex>=2.3.0" "rich>=14.0.0" "urllib3<2" \
+            "cryptography>=45.0.3" "certifi>=2025.8.3" "ecdsa>=0.19.1" "bitstring>=4.3.1" \
+            "reedsolo>=1.5.3,<1.8" "esp-idf-size>=2.0.0" "esp-coredump>=1.14.0"
+
+      # Only read here: ci.yml fills it with everything that a firmware build needs.
+      - name: Restore the PlatformIO packages of ci.yml
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.platformio
+          key: pio-v3-${{ runner.os }}-x4pro-${{ hashFiles('platformio.ini', 'scripts/patch_pioarduino_cache.py') }}
+          restore-keys: pio-v3-${{ runner.os }}-x4pro-
+
+      - name: Download and patch the libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          pio pkg install -e x4pro
+          uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
+          # This target runs every build script, so the patches are applied, but it compiles nothing.
+          pio run -e x4pro -t compiledb
+          for library in JPEGDEC SdFat AnimatedGIF; do
+            test -n "$(git -C .pio/libdeps/x4pro/$library status --porcelain)" || { echo "$library has no patch"; exit 1; }
+          done
+
+      - name: Cache the fonts of the card
+        id: fonts
+        uses: actions/cache@v4
+        with:
+          path: card/.fonts
+          key: lamplight-fonts-${{ hashFiles('tools/press/fonts.py', 'tools/press/requirements.txt') }}
+
+      - name: Build the fonts of the card
+        if: steps.fonts.outputs.cache-hit != 'true'
+        run: python3 tools/press/fonts.py card/.fonts
+
+      - name: Cache compiled files
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: lampsim-ccache-${{ github.sha }}
+          restore-keys: lampsim-ccache-
+
+      - name: Build the simulator
+        run: |
+          cmake -S tools/simulator -B build/lampsim -G Ninja \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ninja -C build/lampsim
+          ccache --show-stats
+
+      - name: Test on the simulated reader
+        env:
+          LAMPSIM: ${{ github.workspace }}/build/lampsim/lampsim
+          LAMPFONTS: ${{ github.workspace }}/card
+          LAMPSIM_KEEP: ${{ github.workspace }}/build/kept
+        run: python3 -m unittest discover -s test/lampsim
+
+      # The books of these tests are invented, so the pictures can be shown.
+      - name: Keep the pictures of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: lampsim-pictures
+          path: build/kept
+          if-no-files-found: ignore

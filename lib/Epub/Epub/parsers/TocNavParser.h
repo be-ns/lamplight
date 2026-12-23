@@ -31,6 +31,10 @@ class TocNavParser final : public Print {
   std::string currentLabel;
   std::string currentHref;
 
+#if LAMPLIGHT
+  std::string* bodyStart = nullptr;
+#endif
+
   static void startElement(void* userData, const XML_Char* name, const XML_Char** atts);
   static void characterData(void* userData, const XML_Char* s, int len);
   static void endElement(void* userData, const XML_Char* name);
@@ -40,6 +44,10 @@ class TocNavParser final : public Print {
       : baseContentPath(baseContentPath), remainingSize(xmlSize), cache(cache) {}
   ~TocNavParser() override;
 
+#if LAMPLIGHT
+  // Receives the file that the book's landmarks call the start of its text.
+  void findBodyStart(std::string* href) { bodyStart = href; }
+#endif
   bool setup();
 
   size_t write(uint8_t) override;

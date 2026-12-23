@@ -37,7 +37,9 @@ def prose(seed: int, words: int) -> str:
 
 
 def picture(width: int, height: int, kind: str = "JPEG", mode: str = "RGB") -> bytes:
-    image = Image.new(mode, (width, height), "white" if mode != "RGBA" else (0, 0, 0, 0))
+    """A photograph: a sky that gets darker, and piers. As RGBA the sky is see-through."""
+    sky = Image.linear_gradient("L").resize((width, height)).convert(mode)
+    image = sky if mode != "RGBA" else Image.new(mode, (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     for i in range(12):
         shade = 40 + i * 15
@@ -45,6 +47,17 @@ def picture(width: int, height: int, kind: str = "JPEG", mode: str = "RGB") -> b
         draw.rectangle((width * i // 14, height * i // 14, width * (i + 1) // 14, height), fill=fill)
     out = io.BytesIO()
     image.save(out, kind)
+    return out.getvalue()
+
+
+def chart(width: int, height: int, margin: int = 0) -> bytes:
+    """A drawing on paper that isn't quite white, with a pale gray line and empty margins."""
+    image = Image.new("L", (width, height), 249)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((margin, margin, width - margin - 1, height - margin - 1), outline=0, width=6)
+    draw.line((margin, height // 2, width - margin, height // 2), fill=190, width=9)
+    out = io.BytesIO()
+    image.save(out, "PNG")
     return out.getvalue()
 
 
@@ -103,6 +116,40 @@ FULL = f"""<p>{prose(1, 60)} See <a href="https://ledger.example/lime?utm_source
 <video src="/uploads/tide.mp4" title="The tide">Your browser can't play this.</video>
 <p>{prose(7, 200)}</p>
 <ol class="notes"><li id="fn1">The ledger was found in a hat box. <a href="#ref1">↩</a></li></ol>"""
+
+# The skeleton of a real article page, read in December 2026.
+SITE_ARTICLE = f"""<html><head><title>The price of a bridge</title></head><body><main class="site-main"><div class="single-article">
+<section class="single-article__hero"><img src="/uploads/pier.jpg" alt=""></section>
+<header class="article-header"><div class="label-name-underline"><div>Words by</div>
+<div><a class="author-link" href="/our-authors/ada-quill/">Ada Quill</a> &amp; <a class="author-link" href="/our-authors/tom-rivet/">Tom Rivet</a></div></div>
+<h1 class="article-header__head-title">The price of a bridge</h1><div class="article-header__head-date">12th October 2026</div>
+<div class="article-header__head-social-media"><a class="social-icons__copy" href="#"><svg></svg></a></div>
+<button class="article-header__head-translate">Translate</button><div class="article-header__head-reading-time">Mins</div></header>
+<section class="single-article__content-grid"><aside class="single-article__toc"></aside><article class="single-article__article">
+<div data-article-content><div class="single-article__article-content"><p>{prose(1, 60)}</p>
+<p>It cost twice.<sup class="article-reference" id="ref-1"><button data-jump-to="reference-item-1">1</button></sup> It was cold.</p>
+<section class="newsletter-signup newsletter-signup--article"><h3>The newsletter</h3><p>New articles.</p><form><input></form></section>
+<h3><strong>What it cost</strong></h3><p>{prose(2, 60)}<sup class="article-reference"><button data-jump-to="reference-item-9">I</button></sup></p>
+<figure class="wp-block-image"><img src="/uploads/pier.jpg" alt=""><figcaption><div class="wp-block-image__caption-grid">
+<div class="wp-block-image__caption-grid-col">The old <em>pier</em>&nbsp;
+</div><div class="wp-block-image__caption-grid-col"><div class="wp-block-image__caption-grid-col-title">Image</div>
+<div class="wp-block-image__caption-grid-col-caption">The pier. Town archive.</div></div></div></figcaption></figure>
+<h4>In lime</h4><p>{prose(3, 60)}</p></div></div></article>
+<aside class="single-article__reference-column"><div class="single-article__media"><a class="single-article__media-audio" href="https://sound.example/">Listen</a>
+<astro-island component-url="/_astro/Translate.cJ-t.js"><div><button>Translate</button></div></astro-island></div>
+<astro-island component-url="/_astro/TextSelectionShare.44wz.js"><div><p>Share this quote</p><ul><li>placeholder</li></ul></div></astro-island>
+<a class="magazine-cta-inline" href="/print/"><img src="/print.png"><div>Get the print magazine</div></a>
+<div class="single-article__references"><div class="single-article__references-item reference" id="reference-item-1">
+<button class="reference__index reference__index--link" data-jump-to="ref-1">1</button><div class="reference__index reference__index--text">1</div>
+<div class="reference__text"><p>By <em>two</em> clerks.</p></div></div>
+<div class="single-article__references-item reference" id="reference-item-2"><button class="reference__index">2</button>
+<div class="reference__text"><p>Nobody links here.</p></div></div></div></aside></section>
+<section class="single-article__article-footer"><svg></svg><div class="single-article__article-footer-footnote">
+<p><strong>Ada Quill</strong> is a clerk.</p><p><strong>Tom Rivet</strong> digs.</p><p>Illustration by <strong>Mia Forge</strong>.</p></div>
+<div class="single-article__article-footer-endnotes-title"><span>Endnotes</span></div><div class="single-article__article-endnotes">
+<div class="single-article__article-endnotes-note"><div class="single-article__article-endnotes-note-number">I</div>
+<div class="single-article__article-endnotes-note-number">Correction: it was three.</div></div></div></section>
+<section class="single-article__related-articles"><article class="article-card"></article></section></div></main></body></html>"""
 
 BRIDGE = ("the-price-of-a-bridge", "The price of a bridge", ["Ada Quill", "Tom Rivet"],
           "Why a town paid for the same stones three times.", "History")
@@ -223,7 +270,8 @@ def fonts(card: Path) -> None:
     build.setupOS2()
     build.setupPost()
     for name in ("LamplightDisplay/LamplightDisplay-Regular", "LamplightDay/LamplightDay-Regular",
-                 "LamplightDay/LamplightDay-Bold", "LamplightNight/LamplightNight-Regular"):
+                 "LamplightDay/LamplightDay-Bold", "LamplightDay/LamplightDay-Italic",
+                 "LamplightDay/LamplightDay-BoldItalic", "LamplightNight/LamplightNight-Regular"):
         path = card / ".fonts" / f"{name}.ttf"
         path.parent.mkdir(parents=True, exist_ok=True)
         build.save(path)

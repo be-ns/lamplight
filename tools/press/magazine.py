@@ -25,7 +25,7 @@ LISTS = ("/archive/", "/issues-sitemap.xml", "/post-sitemap.xml")
 COLLECTIONS = {"/special-issue/": ("special", "special", "Special issue"),
                "/notes/": ("notes", "notes", "Notes"),
                "/notes-on-progress/": ("notes-on-progress", "notes", "Notes on progress"),
-               "/nop/": ("nop", "notes", "Notes on progress, second list")}
+               "/nop/": ("nop", "notes", "More notes")}
 NOT_ARTICLES = {"how-to-write-for-works-in-progress", "editor-role", "works-in-progress"}
 NOT_PIECES = {"meet viktor"}
 OWN_LISTS = re.compile(r"/(issue-\d+|topic/[^/]+|our-authors/[^/]+|archive|special-issue|notes|notes-on-progress|nop)"
@@ -34,8 +34,8 @@ OWN_LISTS = re.compile(r"/(issue-\d+|topic/[^/]+|our-authors/[^/]+|archive|speci
 # Boxes around the article, by the words in their class.
 BOXES = {
     "newsletter": {"newsletter", "subscribe", "subscription", "signup", "mailchimp", "substack"},
-    "share tools": {"share", "sharing", "sharedaddy", "social", "socials"},
-    "adverts": {"advert", "adverts", "advertisement", "ad", "ads", "promo"},
+    "share tools": {"share", "sharing", "sharedaddy", "social", "socials", "translate", "audio"},
+    "adverts": {"advert", "adverts", "advertisement", "ad", "ads", "promo", "cta"},
     "other articles": {"related", "recommended"},
     "menus and forms": {"breadcrumb", "breadcrumbs", "cookie", "comments", "pagination"},
 }
@@ -77,7 +77,7 @@ class Article:
     authors: list[str]
     published: str
     text: object  # The element that holds the text.
-    bio: str
+    bio: list[str]  # Who the authors are, who drew the pictures, what was corrected: a paragraph each.
     words: int  # In the text as the page has it, counted before anything is rebuilt.
     record: Record
 
@@ -204,6 +204,7 @@ def article(page: Page, known: Listed) -> Article:
     if tag(main) != "main":
         record.note("the page doesn't mark its main part, so menus may be in the text")
     published = dated(doc)
+    lists = noted(main)
     clear(main, page.url, record)
 
     heading = title_in(main, known.title)
@@ -221,9 +222,10 @@ def article(page: Page, known: Listed) -> Article:
         if count(re.sub(r"\band\b", "", text)):
             record.drop("beside the author's name", squeeze(text))
     names = names or known.authors
-    bio = " ".join(lift(part, "biography", record) for part in bios(main, names))
+    bio = [text for part in bios(main, names) for text in paragraphs(part, record)]
     published = labels(main, page.url, published, record)
-    beside(main, record)
+    beside(main, lists, record)
+    raise_headings(main, lists, record)
     words = count(plain(main))
     if not words:
         raise ValueError("the page has no text")
@@ -240,8 +242,86 @@ def lift(element, name: str, record: Record) -> str:
     return text
 
 
+def end_sentence(element) -> None:
+    """Put a full stop after its last word, if nothing stands there."""
+    texts = [text for text in element.xpath(".//text()") if text.strip()]
+    if texts and re.search(r"\w[’”)]*$", texts[-1].rstrip()):
+        last = texts[-1]
+        setattr(last.getparent(), "tail" if last.is_tail else "text", last.rstrip() + ".")
+
+
+def paragraphs(element, record: Record) -> list[str]:
+    """The same for a part of several paragraphs."""
+    parts = [plain(p) for p in element.iter("p")]
+    whole = lift(element, "biography", record)
+    return parts if " ".join(parts) == whole else [whole]
+
+
 def shown(element) -> int:
     return sum(1 for _ in element.iter(*SHOWN))
+
+
+def noted(main) -> list:
+    """Make the notes lists, and the numbers in the text links to them. On the page they are buttons and boxes.
+
+    Returns the lists.
+    """
+    places = {element.get("id") for element in main.iterdescendants("*")}
+    for button in main.iter("button"):
+        if button.get("data-jump-to") in places:
+            button.tag = "a"
+            button.set("href", f"#{button.get('data-jump-to')}")
+    lists = []
+    for item in list(main.iterdescendants("*")):
+        marks = tokens(item)
+        if not ({"references", "item"} <= marks or {"endnotes", "note"} <= marks and "number" not in marks):
+            continue
+        for part in item.xpath("./*[contains(@class, 'index') or contains(@class, 'number')]"):
+            if len(plain(part)) <= 4:  # The class of a note's text can say number too.
+                part.drop_tree()
+        item.tag, item.getparent().tag = "li", "ol"
+        if item.getparent() not in lists:
+            lists.append(item.getparent())
+    for notes in lists:
+        title = notes.getprevious()
+        if title is None or "title" not in tokens(title):
+            title = lxml.html.Element("h2")
+            title.text = "Notes"
+            notes.addprevious(title)
+        title.tag = "h2"
+    return lists
+
+
+def bold_lines(main) -> list:
+    """Short lines in bold between paragraphs, which some articles have for headings.
+
+    They are not if one of them is long, such as the questions of an interview.
+    """
+    lines = [p for p in main.iter("p") if tag(p.getparent()) not in TEXT and plain(p) and
+             not "".join(p.xpath(".//text()[not(ancestor::strong or ancestor::b)]")).strip()]
+    if any(count(plain(line)) > 12 for line in lines):
+        return []
+
+    def alone(line) -> bool:
+        above, below = line.getprevious(), line.getnext()
+        return (above is not None and above not in lines and not re.fullmatch("h[1-6]", tag(above)) and
+                below is not None and below not in lines)
+
+    return [line for line in lines if alone(line) and not plain(line).endswith((".", ",", ":", ";"))]
+
+
+def raise_headings(main, lists: list, record: Record) -> None:
+    """Make the first level of heading that the text uses the first level of the EPUB, whichever it is."""
+    titles = [notes.getprevious() for notes in lists]
+    used = [h for h in main.iter("h2", "h3", "h4", "h5", "h6") if plain(h) and h not in titles]
+    highest = min((h.tag for h in used), default="h2")
+    for line in bold_lines(main):
+        record.note(f"a line in bold is set as a heading: {plain(line)}")
+        line.tag = highest
+        lxml.etree.strip_tags(line, "strong", "b")
+        used.append(line)
+    for heading in used:
+        heading.tag = "h2" if heading.tag == highest else "h3"
 
 
 def clear(main, address: str, record: Record) -> None:
@@ -267,6 +347,11 @@ def clear(main, address: str, record: Record) -> None:
             reason = box(element, address)
             if reason:
                 take(element, reason, record, limit)
+    for title in main.xpath(".//figcaption//*[contains(@class, 'title')]"):
+        if plain(title) == "Image":
+            for before in title.xpath("../preceding-sibling::*[1]"):
+                end_sentence(before)  # The credit follows on the same line.
+            take(title, "labels", record)  # What the site's editor calls every picture.
     for element in main.iterdescendants():
         hidden = "hidden" in element.attrib or re.search(r"display:\s*none", element.get("style", ""))
         if hidden and plain(element):
@@ -317,7 +402,10 @@ def box(element, address: str) -> str:
         return "other articles"
     if name not in TEXT and set(element.get("class", "").split()) & FOR_LISTENERS and count(plain(element)) <= 12:
         return "only read aloud"
-    return next((reason for reason, marks in BOXES.items() if tokens(element) & marks), "")
+    # The site's scripts fill some boxes. Their class says nothing, but the script's name does: TextSelectionShare.
+    script = re.sub(r"([a-z])([A-Z])", r"\1 \2", element.get("component-url", "").rpartition("/")[2].partition(".")[0])
+    known = tokens(element) | set(script.lower().split())
+    return next((reason for reason, marks in BOXES.items() if known & marks), "")
 
 
 def order(main) -> dict:
@@ -357,8 +445,15 @@ def standfirst_in(main, known: str, byline):
 
 
 def bios(main, names: list[str]) -> list:
-    """The elements that tell who the author is: marked as such, or the last lines, "Ada Quill is a clerk"."""
+    """The elements that tell who the author is: marked as such, or the last lines, "Ada Quill is a clerk".
+
+    The site has one part for this, a footnote in the article's footer, which also names the illustrator.
+    """
     room = max(120, count(plain(main)) / 4)
+    footer = [element for element in main.iterdescendants() if {"footer", "footnote"} <= tokens(element) and
+              0 < count(plain(element)) < room]
+    if footer:
+        return footer
     marked = [element for element in main.iterdescendants() if tokens(element) & {"bio", "biography"} or
               tokens(element) & {"author", "authors"} and element.xpath("self::p | .//p") and
               any(name in plain(element) for name in names)]
@@ -411,14 +506,19 @@ def own_list(address: str) -> bool:
     return ours and OWN_LISTS.fullmatch(parts.path) is not None
 
 
-def beside(main, record: Record) -> None:
-    """Write down what stays in the EPUB although it doesn't stand with most of the text."""
+def beside(main, expected: list, record: Record) -> None:
+    """Write down what stays in the EPUB although it doesn't stand with most of the text.
+
+    The site's picture above the title and the `expected` lists of notes are part of every article.
+    """
     node, whole = main, count(plain(main))
     while node is not None:
         inner = next((child for child in node if tag(child) not in ("", *TEXT) and
                       count(plain(child)) >= 0.9 * whole > 0), None)
         for child in node if inner is not None else []:
-            if child is not inner and tag(child) and (plain(child) or shown(child)):
+            if child is inner or not tag(child) or "hero" in tokens(child) or any(part in expected for part in child.iter()):
+                continue
+            if plain(child) or shown(child):
                 record.note(f"kept, beside the main text: {start_of(child) or 'a picture'}")
         node = inner
 

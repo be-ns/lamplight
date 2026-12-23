@@ -57,6 +57,17 @@ class SdCardFontSystem {
   /// The caller holds RenderLock.
   void releaseForStorage(GfxRenderer& renderer);
 
+#if LAMPLIGHT
+  /// Put the Lamplight text face in its current ink under the reader's font id.
+  /// No-op for another reader font. The caller holds RenderLock.
+  void reloadLampFont(GfxRenderer& renderer);
+
+  /// White on black is read two sizes larger. SETTINGS.fontPointSize stays the reader's choice.
+  uint8_t pointSizeFor(bool whiteOnBlack) const;
+  /// Load the reader font in the size of the page as it is drawn now. The caller holds RenderLock.
+  void fitPage(GfxRenderer& renderer);
+#endif
+
   /// Resolve an SD card font ID from family name + reader point size.
   /// Returns 0 if not found. Used by CrossPointSettings::getReaderFontId().
   int resolveFontId(const char* familyName, uint8_t pointSize) const;
@@ -80,6 +91,9 @@ class SdCardFontSystem {
   void restoreBuiltinUiFonts(GfxRenderer& renderer);
   void clearCpfontUiFallbacks(GfxRenderer& renderer);
   void handleMissingFamily() const;
+#if LAMPLIGHT
+  void choosePageSize();
+#endif
   void ensureReaderFontLoaded(GfxRenderer& renderer, bool registryWasDirty);
 
   // Load the active SD family at the built-in UI point sizes and register each
@@ -97,6 +111,11 @@ class SdCardFontSystem {
   // glyph set per page. registryWasDirty forces a reload even if unchanged.
   void loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, bool registryWasDirty,
                      bool setupFallbacks = true);
+  // The id of the family in ttf_, read from its files on demand.
+  int streamedFontId(const std::string& family, uint8_t size) const;
+#if LAMPLIGHT
+  bool loadLampFamily(GfxRenderer& renderer, uint8_t size, bool setupFallbacks);
+#endif
   // Unregister + free the active TTF font (and its UI-size fallbacks), if any.
   void unloadTtf(GfxRenderer& renderer);
   // Register the loaded TTF at each built-in UI size as a script fallback, so UI

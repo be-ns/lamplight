@@ -30,9 +30,10 @@ class ImageBlock final : public Block {
   // dimensions; the file at imagePath is extracted out of the book on first
   // render, via this callback (function pointer + context, not std::function —
   // this is render-loop code). Registered by the reader activity that owns the
-  // Epub, cleared on its exit.
+  // Epub, cleared on its exit. `folder` is the book's cache folder: a laid out
+  // page names the one it was made in, and that changes when the book moves.
   using ExtractFn = bool (*)(void* ctx, const char* srcPath, const char* destPath);
-  static void setExtractor(void* ctx, ExtractFn fn);
+  static void setExtractor(void* ctx, ExtractFn fn, std::string folder = {});
 
   BlockType getType() override { return IMAGE_BLOCK; }
   bool isEmpty() override { return false; }
@@ -49,4 +50,5 @@ class ImageBlock final : public Block {
 
   static void* extractCtx;
   static ExtractFn extractFn;
+  static std::string imageFolder;
 };

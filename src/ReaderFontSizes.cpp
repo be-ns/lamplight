@@ -30,3 +30,9 @@ uint8_t snapToNearestPointSize(const uint8_t* sizes, const size_t count, const u
   }
   return best;
 }
+
+uint8_t largerPointSize(const std::vector<uint8_t>& sizes, const uint8_t pt, const size_t steps) {
+  if (sizes.empty()) return pt;
+  const auto at = std::find(sizes.begin(), sizes.end(), snapToNearestPointSize(sizes, pt));
+  return sizes[std::min(static_cast<size_t>(at - sizes.begin()) + steps, sizes.size() - 1)];
+}

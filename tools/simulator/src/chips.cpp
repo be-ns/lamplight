@@ -117,7 +117,7 @@ uint8_t gaugeRead(uint8_t reg) {
     case 0x03:
       return 0x60;
     case 0x04:
-      return (machine->gauge[0x0B] & 0x80) ? 80 : 0;  // no battery profile, no reading
+      return (machine->gauge[0x0B] & 0x80) ? machine->batteryPercent : 0;  // no battery profile, no reading
     default:
       return reg < sizeof(machine->gauge) ? machine->gauge[reg] : 0;
   }

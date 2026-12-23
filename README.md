@@ -6,18 +6,31 @@ Lamplight is a fork of [CrossPoint Reader](https://github.com/crosspoint-reader/
 
 ## Status
 
-**Early. There is no Lamplight firmware to install yet.**
+**New. The firmware builds and runs on the simulator. It has never run on a reader.**
 
 | Part | State |
 | --- | --- |
 | Reading fonts (day, night and display cuts) | Build script works: `tools/press/fonts.py` |
-| Light: 24 steps, one-tap Night, fades | Written, unit tested, never run on a reader |
-| Safe mode after three crashes | Written, unit tested, never run on a reader |
-| Line breaking for whole paragraphs, hanging punctuation | Written, tested with Alegreya's widths, never run on a reader |
-| Rest of the typography, screens, reading queue | Specified, not written |
-| `press`, which turns articles and notes into EPUBs | Works on an invented magazine, not yet run on the real site: `tools/press/README.md` |
+| Light, one-tap Night, safe mode after three crashes | Tested on the computer, never run on a reader |
+| Type: whole-paragraph line breaking, page frame, drop cap, footnotes | Tested on the simulator, never run on a reader |
+| Screens: Home, issues, reading, finishing, passages | Tested on the simulator, never run on a reader |
+| `press`, which turns articles and notes into EPUBs | Works on an invented magazine, not yet run on the real site: [tools/press](tools/press/README.md) |
 
-For now, the `x4pro` build is CrossPoint at commit `8be00a4d` with the Lamplight light. The other devices build as plain CrossPoint.
+The `x4pro` build is CrossPoint at commit `8be00a4d` with Lamplight on top. The other devices build as plain CrossPoint.
+
+To install it, follow [docs/lamplight/install.md](docs/lamplight/install.md). Read it to the end first.
+
+## Using it
+
+| To | Do this |
+| --- | --- |
+| Turn the page | Tap, swipe or use the side keys. The left third of the page goes back |
+| Open the reading menu | Tap the middle of the page |
+| Switch Night on or off | Tap the Home key while reading or on Home |
+| Go Home | Hold the Home key |
+| Change the light | Swipe down from the top. While reading with the light on, slide along the left edge for brightness, the right edge for warmth |
+| Keep a passage | Hold on a word, drag to the end, then tap Keep |
+| Update firmware or move files | Settings, Card and connections |
 
 ## The idea
 
@@ -38,6 +51,8 @@ pio run -e x4pro
 ```
 
 This uses PlatformIO with the pioarduino platform, as CrossPoint does. Unit tests: `pio run -t unit-tests`.
+
+No reader at hand? `tools/simulator` runs the firmware on Linux and takes screenshots.
 
 Fonts need Python 3 with `fonttools`:
 

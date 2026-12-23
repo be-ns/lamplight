@@ -611,6 +611,17 @@ bool SdCardFontRegistry::discover() {
 #endif
     families_.resize(MAX_SD_FAMILIES);
   }
+#if LAMPLIGHT
+  cuts_.clear();
+  for (auto family = families_.begin(); family != families_.end();) {
+    if (family->name == "LamplightNight" || family->name == "LamplightDisplay") {
+      cuts_.push_back(std::move(*family));
+      family = families_.erase(family);
+    } else {
+      ++family;
+    }
+  }
+#endif
   shrinkToFit(families_);  // the list is read-only until the next scan
 #if CROSSPOINT_VECTOR_FONTS
   if (saved) {
@@ -647,5 +658,10 @@ const SdCardFontFamilyInfo* SdCardFontRegistry::findFamily(const std::string_vie
   for (const auto& f : families_) {
     if (f.name == name) return &f;
   }
+#if LAMPLIGHT
+  for (const auto& f : cuts_) {
+    if (f.name == name) return &f;
+  }
+#endif
   return nullptr;
 }

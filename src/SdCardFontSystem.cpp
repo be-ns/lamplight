@@ -21,6 +21,9 @@
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampFonts.h"
+#include "lamplight/LampNight.h"
 
 // Out-of-line ctor/dtor: TtfEpdFont is complete here, so unique_ptr<TtfEpdFont>
 // can be constructed/destroyed. (Declared in the header where it is only
@@ -130,6 +133,9 @@ size_t computeTtfPrefixBytes(HalFile& file, const size_t fileLen, const size_t m
 // persist the change so the settings UI and the loaded font never disagree.
 // Guarded by the value-change check: a no-op snap must not write SPIFFS.
 void snapFontPointSizeTo(const uint8_t availablePointSize) {
+#if LAMPLIGHT
+  if (SETTINGS.largerPointSize != 0) return;  // the size of the page is not the chosen one now
+#endif
   if (availablePointSize == 0 || availablePointSize == SETTINGS.fontPointSize) return;
   LOG_DBG("SDFS", "Font size %u unavailable, snapping to %u", SETTINGS.fontPointSize, availablePointSize);
   SETTINGS.fontPointSize = availablePointSize;
@@ -157,7 +163,14 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   builtinUiFonts_[0] = &small;
   builtinUiFonts_[1] = &ui10;
   builtinUiFonts_[2] = &ui12;
-  refreshRegistry();
+#if LAMPLIGHT
+  // Safe mode and recovery draw with the fonts in the firmware. No font on the card is read, and the choice of one
+  // stays as it is.
+  const bool cardFonts = !lamplight::troubledStart();
+#else
+  constexpr bool cardFonts = true;
+#endif
+  if (cardFonts) refreshRegistry();
   renderer_ = &renderer;
   cpfontVariants_.reserve(MAX_CPFONT_VARIANTS);
 #if CROSSPOINT_VECTOR_FONTS
@@ -197,7 +210,7 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   SETTINGS.sdFontResolverCtx = this;
 
   // If user has a saved SD font selection, load it
-  if (SETTINGS.sdFontFamilyName[0] != '\0') {
+  if (cardFonts && SETTINGS.sdFontFamilyName[0] != '\0') {
     const auto* family = registry_.findFamily(SETTINGS.sdFontFamilyName);
     if (family) {
 #if CROSSPOINT_VECTOR_FONTS
@@ -205,7 +218,11 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
         // Vector (.ttf/.otf) families load through the FreeInkFont path; the
         // .cpfont manager below rejects them ("Invalid magic bytes") and would
         // wipe the user's selection on every boot.
-        loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, /*setupFallbacks=*/false);
+#if LAMPLIGHT
+        // The Lamplight face waits for the reader, when it is known which ink to load.
+        if (!LampFonts::isReaderFamily(family->name))
+#endif
+          loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, /*setupFallbacks=*/false);
       } else
 #endif
           if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
@@ -221,7 +238,7 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   }
 
   // The optional UI faces must fit alongside the saved reader font.
-  applyUiFont(renderer, SETTINGS.uiFontFamilyName);
+  applyUiFont(renderer, cardFonts ? SETTINGS.uiFontFamilyName : "");
   LOG_DBG("SDFS", "SD font system ready (%d families discovered)", registry_.getFamilyCount());
 }
 
@@ -263,11 +280,38 @@ void SdCardFontSystem::handleMissingFamily() const {
     return;
   }
 #endif
+#if LAMPLIGHT
+  // The default face. The reader uses the built-in font until its files are on the card.
+  if (strcmp(SETTINGS.sdFontFamilyName, LampFonts::DAY) == 0) return;
+#endif
   LOG_DBG("SDFS", "SD font family not found on card: %s (clearing)", SETTINGS.sdFontFamilyName);
   SETTINGS.clearSdFontFamily();
 }
 
+#if LAMPLIGHT
+uint8_t SdCardFontSystem::pointSizeFor(const bool whiteOnBlack) const {
+  if (!whiteOnBlack || !lamplight::layoutOn) return SETTINGS.fontPointSize;
+  constexpr size_t LARGER = 2;
+  return largerPointSize(readerFontPointSizes(&registry_, SETTINGS.sdFontFamilyName), SETTINGS.fontPointSize, LARGER);
+}
+
+void SdCardFontSystem::choosePageSize() {
+  const uint8_t size = pointSizeFor(LAMP_NIGHT.whiteOnBlack());
+  SETTINGS.largerPointSize = size == SETTINGS.fontPointSize ? 0 : size;
+}
+
+void SdCardFontSystem::fitPage(GfxRenderer& renderer) {
+  const uint8_t before = SETTINGS.pagePointSize();
+  choosePageSize();
+  if (SETTINGS.pagePointSize() != before) ensureReaderFontLoaded(renderer, /*registryWasDirty=*/false);
+}
+#endif
+
 void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] const bool retryUnavailable) {
+#if LAMPLIGHT
+  // A missing font would be written into the settings as a new choice.
+  if (lamplight::troubledStart()) return;
+#endif
   // If the web server (or another task) installed/deleted fonts, re-discover.
   // Track whether we just re-discovered so we can force a reload below even
   // when the wanted family/size still maps to the same point size — the file
@@ -277,6 +321,10 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer, [[maybe_unused]] cons
     LOG_DBG("SDFS", "Re-discovering fonts");
     refreshRegistry();
   }
+
+#if LAMPLIGHT
+  choosePageSize();
+#endif
 
 #if CROSSPOINT_VECTOR_FONTS
   const char* wantedFamily = SETTINGS.sdFontFamilyName;
@@ -324,7 +372,7 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
     }
     // An opportunistic scan can lose a family whose open source files still work.
     if (!wantedFam && readerFontUnavailable_ && !registryWasDirty && ttf_ && ttfFamily_ == wantedFamily &&
-        ttfPointSize_ == SETTINGS.fontPointSize) {
+        ttfPointSize_ == SETTINGS.pagePointSize()) {
       return;
     }
   }
@@ -357,7 +405,7 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
       handleMissingFamily();
       return;
     }
-    const auto* selected = family->findNearestSize(SETTINGS.fontPointSize);
+    const auto* selected = family->findNearestSize(SETTINGS.pagePointSize());
     const uint8_t wantedPt = selected ? selected->pointSize : 0;
     // Snap before the early return: the wanted size can already be loaded while
     // the setting still names a size this family does not ship.
@@ -373,7 +421,7 @@ void SdCardFontSystem::ensureReaderFontLoaded(GfxRenderer& renderer, const bool 
 
   const auto* family = registry_.findFamily(wantedFamily);
   if (family) {
-    if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
+    if (manager_.loadFamily(*family, renderer, SETTINGS.pagePointSize())) {
       snapFontPointSizeTo(manager_.currentPointSize());
       setupUiFallbacks(renderer);
       LOG_DBG("SDFS", "Loaded SD font family: %s", wantedFamily);
@@ -459,6 +507,9 @@ int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointS
 void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
   unloadTtf(renderer);
+#endif
+#if LAMPLIGHT
+  LAMP_FONTS.release(renderer);
 #endif
   unloadCpfonts(renderer);
   applyUiFont(renderer, "");
@@ -953,12 +1004,56 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
   }
 }
 
+#if LAMPLIGHT
+bool SdCardFontSystem::loadLampFamily(GfxRenderer& renderer, const uint8_t size, const bool setupFallbacks) {
+  TtfEpdFont* face = LAMP_FONTS.readerFace();
+  if (!face) return false;
+  ttf_ = makeUniqueNoThrow<TtfEpdFont>();
+  if (!ttf_ ||
+      !ttf_->loadVariantOf(*face, size, /*twoBit=*/true, /*glyphCacheBytes=*/1024 * 1024, /*maxGlyphs=*/4096)) {
+    LOG_ERR("SDFS", "Could not load the Lamplight text face");
+    ttf_.reset();
+    return false;
+  }
+  ttf_->build(" ");
+  // The same id in both inks: cached chapters stay valid.
+  ttfFontId_ = computeTtfFontId(LampFonts::DAY, LAMP_FONTS.readerKey(), size);
+  renderer.insertFont(ttfFontId_, ttf_->family());
+  renderer.registerTtfFont(ttfFontId_, ttf_.get());
+  ttfFamily_ = LampFonts::DAY;
+  ttfPointSize_ = size;
+  if (setupFallbacks) setupTtfUiFallbacks(renderer);
+  return true;
+}
+
+void SdCardFontSystem::reloadLampFont(GfxRenderer& renderer) {
+  if (!ttf_ || !LampFonts::isReaderFamily(ttfFamily_)) return;
+  const uint8_t size = ttfPointSize_;
+  const bool hadFallbacks = !ttfUiIds_.empty();
+  unloadTtf(renderer);
+  if (loadLampFamily(renderer, size, hadFallbacks)) return;
+  if (const auto* family = registry_.findFamily(LampFonts::DAY)) {
+    loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, hadFallbacks);
+  }
+}
+#endif
+
+int SdCardFontSystem::streamedFontId(const std::string& family, const uint8_t size) const {
+#if LAMPLIGHT
+  // The same files as in LampFonts, so chapters laid out with either stay valid. Not when a style is missing.
+  if (LampFonts::isReaderFamily(family) && canShareTtfSources(ttfSources_)) {
+    return computeTtfFontId(LampFonts::DAY, LAMP_FONTS.readerKey(), size);
+  }
+#endif
+  return computeTtfFontId(family.c_str(), ttf_->contentKey(), size);
+}
+
 void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
                                      const bool registryWasDirty, const bool setupFallbacks) {
   // Keep sizes inherited from other families within the selectable vector range.
   snapFontPointSizeTo(
       snapToNearestPointSize(VECTOR_READER_POINT_SIZES, std::size(VECTOR_READER_POINT_SIZES), SETTINGS.fontPointSize));
-  const uint8_t size = SETTINGS.fontPointSize;
+  const uint8_t size = SETTINGS.pagePointSize();
 
   // Already loaded, same family + size, and disk unchanged → nothing to do.
   if (!registryWasDirty && ttf_ && ttfFamily_ == family.name && ttfPointSize_ == size) return;
@@ -975,6 +1070,14 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   const size_t cacheBytes = havePsram ? 1024 * 1024 : 32 * 1024;
   const uint16_t maxGlyphs = havePsram ? 4096 : 768;
 
+#if LAMPLIGHT
+  if (LampFonts::isReaderFamily(family.name)) {
+    unloadTtf(renderer);
+    if (registryWasDirty) LAMP_FONTS.release(renderer);
+    if (loadLampFamily(renderer, size, setupFallbacks) || LAMP_FONTS.readerFilesDamaged()) return;
+  }
+#endif
+
   // Same family, only the reader size changed (size preview): the open style
   // sources and the size-independent UI fallbacks don't need rebuilding — just
   // re-drive the reader face at the new size, reusing the already-open files
@@ -985,7 +1088,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
     renderer.removeFont(ttfFontId_);
     if (ttf_->load(size, /*twoBit=*/true, cacheBytes, maxGlyphs)) {
       ttf_->build(" ");
-      ttfFontId_ = computeTtfFontId(family.name.c_str(), ttf_->contentKey(), size);
+      ttfFontId_ = streamedFontId(family.name, size);
       renderer.insertFont(ttfFontId_, ttf_->family());
       renderer.registerTtfFont(ttfFontId_, ttf_.get());
       ttfPointSize_ = size;
@@ -1035,7 +1138,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   // Seed the regular face's glyph cache; other styles + glyphs fault on demand.
   ttf_->build(" ");
 
-  ttfFontId_ = computeTtfFontId(family.name.c_str(), ttf_->contentKey(), size);
+  ttfFontId_ = streamedFontId(family.name, size);
   renderer.insertFont(ttfFontId_, ttf_->family());
   renderer.registerTtfFont(ttfFontId_, ttf_.get());
   ttfFamily_ = family.name;

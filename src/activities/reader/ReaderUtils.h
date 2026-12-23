@@ -8,11 +8,13 @@
 #include <Logging.h>
 
 #include <cctype>
+#include <climits>
 #include <string_view>
 
 #include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
+#include "lamplight/LampFonts.h"
 
 namespace ReaderUtils {
 
@@ -149,6 +151,47 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
   return result;
 }
 
+// Night ink is drawn in pure black and white: no gray pass, so no second flash.
+// White on black has none either: the panel makes its grays from a white page only.
+inline bool grayText() {
+#if LAMPLIGHT
+  if (LAMP_FONTS.nightInk() || (lamplight::layoutOn && display.isInverted())) return false;
+#endif
+  return SETTINGS.textAntiAliasing;
+}
+
+// Fast page turns between two cleaning refreshes. The clean one flashes, so it
+// comes half as often at night.
+inline int pagesPerCleaning() {
+  const int pages = SETTINGS.getRefreshFrequency();
+#if LAMPLIGHT
+  if (LAMP_FONTS.nightInk() && pages <= INT_MAX / 2) return 2 * pages;  // INT_MAX is "never"
+#endif
+  return pages;
+}
+
+#if LAMPLIGHT
+// While the page is redrawn only for its ink: one fast refresh, whatever was due.
+// The cleaning count goes on as if nothing had been shown.
+struct InkRedrawScope {
+  InkRedrawScope(const bool active, int& pagesUntilFullRefresh)
+      : active(active), pages(pagesUntilFullRefresh), saved(pagesUntilFullRefresh) {
+    if (active) pages = INT_MAX;
+  }
+  ~InkRedrawScope() {
+    if (active) pages = saved;
+  }
+  InkRedrawScope(const InkRedrawScope&) = delete;
+  InkRedrawScope& operator=(const InkRedrawScope&) = delete;
+
+  const bool active;
+
+ private:
+  int& pages;
+  const int saved;
+};
+#endif
+
 // Tap in the center third of the screen: the tap path into the reader menu on
 // every touch board. Reader pages reserve this rectangle for the menu,
 // so it stays free in tap mode. The Off/Swipe Up
@@ -198,7 +241,7 @@ inline void displayWithRefreshCycle(const GfxRenderer& renderer, int& pagesUntil
     renderer.displayBuffer(mode);
   }
   if (pagesUntilFullRefresh <= 1) {
-    pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+    pagesUntilFullRefresh = pagesPerCleaning();
   } else {
     pagesUntilFullRefresh--;
   }
@@ -217,7 +260,7 @@ inline void displayBaseWithRefreshCycle(const GfxRenderer& renderer, int& pagesU
   const auto mode = (pagesUntilFullRefresh <= 1) ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH;
   renderer.displayGrayscaleBase(mode);
   if (pagesUntilFullRefresh <= 1) {
-    pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+    pagesUntilFullRefresh = pagesPerCleaning();
   } else {
     pagesUntilFullRefresh--;
   }

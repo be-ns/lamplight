@@ -107,7 +107,7 @@ int BookFontSystem::resolve(const uint32_t family, const float scale) {
                          [family](const Family& candidate) { return candidate.hash == family; });
   if (it == families_.end()) return 0;
   const auto pointSize =
-      static_cast<uint8_t>(std::clamp(static_cast<int>(SETTINGS.fontPointSize * scale + 0.5f), 6, 72));
+      static_cast<uint8_t>(std::clamp(static_cast<int>(SETTINGS.pagePointSize() * scale + 0.5f), 6, 72));
   const int id = fontIdFor(family, pointSize);
   return loadFont(*it, pointSize, id) ? id : 0;
 }

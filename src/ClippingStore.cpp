@@ -14,6 +14,10 @@
 #include <functional>
 
 #include "clippings/ClippingPreview.h"
+#if LAMPLIGHT
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampShelf.h"
+#endif
 
 namespace {
 constexpr uint8_t LEGACY_VERSION = 1;
@@ -683,7 +687,12 @@ bool ClippingStore::moveBook(const std::string& from, const std::string& to) {
     return directory ? moveTreeStores(from, to, phase, stack.get(), name.get()) : moveStoreFiles(from, to, phase);
   };
   if (!move(MovePhase::Check)) return false;
-  if (move(MovePhase::Move) && Storage.rename(from.c_str(), to.c_str())) return true;
+  if (move(MovePhase::Move) && Storage.rename(from.c_str(), to.c_str())) {
+#if LAMPLIGHT
+    if (lamplight::enabled()) LAMP_SHELF.moved(from, to);
+#endif
+    return true;
+  }
   if (!move(MovePhase::Rollback)) {
     LOG_ERR("CLIP", "Book move rollback failed: %s -> %s", from.c_str(), to.c_str());
   }

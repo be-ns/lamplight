@@ -70,10 +70,10 @@ def work(options: argparse.Namespace) -> None:
 
     from . import archive, check, fetch, lesson, load, magazine
     if options.command in ("archive", "sync", "lesson"):
-        needed = [archive.display_font(options.card / ".fonts"),
-                  options.card / ".fonts" / "LamplightDay" / "LamplightDay-Regular.ttf"]
-        if not all(path.exists() for path in needed):
-            sys.exit(f"There are no fonts in {options.card / '.fonts'}. Run python3 -m press fonts first.")
+        fonts = options.card / ".fonts"
+        needed = ["LamplightDisplay-Regular", *(f"LamplightDay-{style}" for style in ("Regular", "Bold", "Italic", "BoldItalic"))]
+        if not all((fonts / name.partition("-")[0] / f"{name}.ttf").exists() for name in needed):
+            sys.exit(f"There are no fonts in {fonts}. Run python3 -m press fonts first.")
     if options.command in ("archive", "sync"):
         fetcher = fetch.Fetcher(options.cache, magazine.SITE)
         press = archive.Archive(options.card, fetcher, options.cache / "redraws")

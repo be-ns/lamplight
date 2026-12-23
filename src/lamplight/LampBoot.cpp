@@ -13,6 +13,7 @@ namespace {
 constexpr const char* NVS_NAMESPACE = "lamplight";
 constexpr const char* NVS_CRASHES = "crashes";
 bool allowed = false;
+bool troubled = true;
 uint8_t crashes = 0;
 
 void saveCrashes() {
@@ -26,7 +27,7 @@ void saveCrashes() {
 }
 }  // namespace
 
-void bootBegin(const bool crashed) {
+void bootBegin(const bool crashed, const bool wanted) {
   uint8_t saved = 0;
   Preferences prefs;
   if (prefs.begin(NVS_NAMESPACE, true)) {
@@ -35,8 +36,10 @@ void bootBegin(const bool crashed) {
   }
   crashes = SafeMode::countAtBoot(saved, crashed);
   if (crashes != saved) saveCrashes();
-  allowed = SafeMode::lamplightAllowed(crashes);
-  if (!allowed) LOG_ERR("LAMP", "Safe mode after %u crashes", crashes);
+  const bool safe = !SafeMode::lamplightAllowed(crashes);
+  troubled = safe;
+  allowed = wanted && !safe;
+  if (safe) LOG_ERR("LAMP", "Safe mode after %u crashes", crashes);
 }
 
 void bootTick(const bool onCrashReport) {
@@ -44,11 +47,17 @@ void bootTick(const bool onCrashReport) {
   const uint32_t now = millis();
   if (onCrashReport) healthySince = now;
   if (crashes == 0 || now - healthySince < SafeMode::HEALTHY_MS) return;
+  forgetCrashes();
+}
+
+void forgetCrashes() {
   crashes = 0;
   saveCrashes();
 }
 
 bool enabled() { return allowed; }
+
+bool troubledStart() { return troubled; }
 }  // namespace lamplight
 
 #endif

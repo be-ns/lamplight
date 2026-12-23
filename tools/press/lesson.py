@@ -13,7 +13,7 @@ import lxml.html
 import markdown
 
 from . import catalog, epub, files, opener
-from .archive import display_font, sources
+from .archive import sources
 from .body import Body, words_in
 from .fetch import Missing
 from .pictures import Pictures, lacking
@@ -81,7 +81,7 @@ def beside(address: str) -> bytes:
         raise Missing(f"{path.name} can't be read: {error.strerror}") from error
 
 
-def recall(path: Path, face: opener.Face) -> dict:
+def recall(path: Path, faces: opener.Faces) -> dict:
     """A lesson's place in the catalog, read from its EPUB. Raises ValueError if it can't be."""
     facts, parts = epub.read(path)
     try:
@@ -91,12 +91,12 @@ def recall(path: Path, face: opener.Face) -> dict:
         raise ValueError(f"{path.name} is not a lesson: {error}") from error
     line = " ".join(plain(p) for p in pages["opener"].iterfind(".//{*}p[@class='standfirst']"))
     return entry(path.name, order, facts["title"], line, sum(words_in(pages[page_name(name)]) for name in SECTIONS),
-                 day, face)
+                 day, faces)
 
 
-def entry(name: str, order: int, title: str, standfirst: str, words: int, day: str, face: opener.Face) -> dict:
+def entry(name: str, order: int, title: str, standfirst: str, words: int, day: str, faces: opener.Faces) -> dict:
     return {"file": name, "order": order, "title": title,
-            "title_stack": opener.stack(title, face, opener.room_for_title(standfirst, "")), "standfirst": standfirst,
+            "title_stack": opener.Opener(title, standfirst, "", faces).stack, "standfirst": standfirst,
             "author": "", "topic": "", "words": words, "published": day, "added": day, "shelf": "new"}
 
 
@@ -108,9 +108,9 @@ def build(path: Path, card: Path, say: Callable[[str], None] = print) -> Path:
     """Build a lesson and add it to the catalog. The same title replaces the earlier version."""
     lesson = read(path)
     source, fonts = card / SOURCE, card / ".fonts"
-    face, record = opener.Face(display_font(fonts)), Record()
+    faces, record = opener.Faces(fonts), Record()
     known = files.read_json(source / ".catalog" / "all.json")
-    pieces = known["pieces"] if known else [recall(book, face) for book in files.in_order(source)[0]]
+    pieces = known["pieces"] if known else [recall(book, faces) for book in files.in_order(source)[0]]
     others = [piece for piece in pieces if piece["title"] != lesson.title]
     earlier = next((piece for piece in pieces if piece["title"] == lesson.title), None)
     if len(others) >= catalog.ISSUE_PIECES:
@@ -131,17 +131,19 @@ def build(path: Path, card: Path, say: Callable[[str], None] = print) -> Path:
     if pictures.notes:
         raise ValueError("; ".join(pictures.notes))
     if links:
-        pages.append(("sources", "Sources", sources([(text, address) for address, text in links.items()])))
+        pages.append(("sources", "Sources", sources([(text, address) for address, text in links.items()], faces)))
     for line in [f"left out: {line}" for line in record.left_out] + record.notes:
         say(line)
 
     order = earlier["order"] if earlier else max((piece["order"] for piece in others), default=0) + 1
     day = earlier["added"] if earlier else date.today().isoformat()
-    piece = entry(file_name(order, lesson.title), order, lesson.title, lesson.standfirst, words, day, face)
-    front = opener.page(piece["title_stack"], lesson.standfirst, "", f"{length(words)} · Lesson")
-    book = epub.Book(lesson.title, [], f"lesson:{lesson.title}", day, lesson.title,
-                     [("opener", lesson.title, front), *pages], pictures.files)
-    epub.write(source / piece["file"], book, display_font(fonts))
+    piece = entry(file_name(order, lesson.title), order, lesson.title, lesson.standfirst, words, day, faces)
+    written = date.fromisoformat(day)
+    front, images = opener.Opener(lesson.title, lesson.standfirst, "", faces).page(
+        SOURCE, (length(words), f"{written.day} {written:%B %Y}"))
+    book = epub.Book(lesson.title, [], f"lesson:{lesson.title}", day, lesson.title, SOURCE,
+                     [("opener", lesson.title, front), *pages], images | pictures.files)
+    epub.write(source / piece["file"], book, fonts)
     pieces = sorted([*others, piece], key=lambda piece: piece["order"])
     catalog.write(source, [{"key": "all", "kind": "lessons", "label": "Lessons", "numeral": "", "pieces": pieces}])
     return source / piece["file"]

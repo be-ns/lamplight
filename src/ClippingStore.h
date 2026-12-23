@@ -68,6 +68,7 @@ class ClippingStore {
   bool nextDeletion(uint32_t& offset, char (&id)[65]) const;
   bool finishDeletions();
 
+  const std::string& bookPath() const { return bookFilePath; }
   bool hasClippings() const { return clippingSize != 0; }
   size_t clippingCount() const { return clippingSize; }
   const Clipping* clippingAt(size_t index) const;

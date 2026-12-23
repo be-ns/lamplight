@@ -58,6 +58,7 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "lamplight/LampBoot.h"
+#include "lamplight/LampFonts.h"
 #include "lamplight/LampNight.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
@@ -475,6 +476,13 @@ static bool joinWifiForSleep(const bool showPopup) {
 
 constexpr pluginevents::DrainLimits SLEEP_DRAIN_LIMITS{4, 15000};
 
+static void lightOffForSleep() {
+#if LAMPLIGHT
+  if (lamplight::enabled()) LAMP_NIGHT.prepareForSleep();
+#endif
+  Frontlight.setOn(false);
+}
+
 // Plugin-event delivery on the way into deep sleep. sleep.enter is delivered
 // now — over the live connection, or by bringing WiFi up when a plugin
 // subscribes (e.g. fetching a fresh /sleep.bmp so THIS sleep shows it — the
@@ -507,6 +515,12 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
     vars[varCount++] = {"end_percent", endPercent};
   }
   pluginevents::emit(pluginevents::Event::SleepEnter, vars, varCount);
+#if LAMPLIGHT
+  // With Lamplight the light goes off after the cover, but not when the network comes first,
+  // which can take a minute.
+  const bool usesNetwork = allowNetwork && (WiFi.status() == WL_CONNECTED || pluginevents::wantsConnectAny());
+  if (lamplight::enabled() && usesNetwork) lightOffForSleep();
+#endif
   if (!allowNetwork) {
     LOG_INF("SLP", "Sleep events not delivered: network not allowed");
     return;
@@ -602,9 +616,10 @@ void enterDeepSleep(bool fromTimeout = false) {
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
   // awake for a long time. SETTINGS.frontlightOn keeps the preference for wake.
 #if LAMPLIGHT
-  if (lamplight::enabled()) LAMP_NIGHT.prepareForSleep();
+  // Lamplight draws its cover first, and then the light goes off.
+  if (!lamplight::enabled())
 #endif
-  Frontlight.setOn(false);
+    lightOffForSleep();
 
   // Sleep may end in a power-off (battery death, latch); persist the clock
   // floor now so a later cold boot resumes from it.
@@ -628,6 +643,9 @@ void enterDeepSleep(bool fromTimeout = false) {
   APP_STATE.saveToFile();
 
   activityManager.goToSleep(fromTimeout);
+#if LAMPLIGHT
+  if (lamplight::enabled()) lightOffForSleep();
+#endif
 
   if (isQuickResumeSleep) {
     saveSleepFrameBuffer();
@@ -882,15 +900,18 @@ void setup() {
                                   ? gpio.isToggleSwitchOn()
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
 #if LAMPLIGHT
-  if (!recoveryFirmwareMode) lamplight::bootBegin(rebootedFromPanic);
+  if (!recoveryFirmwareMode) lamplight::bootBegin(rebootedFromPanic, SETTINGS.lamplight != 0);
+  lamplight::layoutOn = lamplight::enabled();
   if (lamplight::enabled()) {
     // Dark until LampNight writes the right step, so a wake is never brighter than before.
     Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
     LAMP_NIGHT.begin(isSilentReboot ? silentRebootLightOn : SETTINGS.frontlightRestoreOnWake != 0,
                      SETTINGS.frontlightOn != 0, SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth);
+    LAMP_FONTS.useInk(renderer, LAMP_NIGHT.isNight());
   } else {
     // Recovery and safe mode start dark: CrossPoint's saved light can be far brighter than Night was.
-    Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
+    Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth,
+                     !lamplight::troubledStart() && restoreLightOn);
   }
 #else
   Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
@@ -1033,9 +1054,19 @@ void loop() {
 #endif
   mappedInputManager.update();
 #if LAMPLIGHT
-  if (mappedInputManager.homeButtonAction() == HomeButtonAction::NightLight) LAMP_NIGHT.toggleNight();
+  if (mappedInputManager.homeButtonAction() == HomeButtonAction::NightLight) {
+    LAMP_NIGHT.toggleNight();
+    activityManager.askLowestLight();
+  }
+  activityManager.askGrayLetters();
   lamplight::bootTick(activityManager.isCrashReport());
   LAMP_NIGHT.tick();
+  // Not while a finger still moves the light.
+  int touchX = 0;
+  int touchY = 0;
+  if (!mappedInputManager.isScreenTouchHeld(touchX, touchY) && LAMP_NIGHT.takeInkChange(LAMP_FONTS.nightInk())) {
+    activityManager.inkChanged();
+  }
 #endif
 
   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
@@ -1147,6 +1178,12 @@ void loop() {
                         Frontlight.writeRaw(hz, bits, cool, warm);
         logSerial.print(ok ? "LIGHTRAW_OK\n" : "LIGHTRAW_ERR\n");
 #endif
+      } else if (cmd == "HOMEKEY" || cmd.startsWith("HOMEKEY ")) {
+        // CMD:HOMEKEY [ms]: the capacitive Home key, held ms milliseconds (default: a short tap).
+        long holdMs = 0;
+        const bool ok = (cmd == "HOMEKEY" || parseSerialNumber(cmd.c_str() + 8, cmd.c_str() + cmd.length(), holdMs)) &&
+                        gpio.injectHomeKey(holdMs);
+        logSerial.print(ok ? "HOMEKEY_OK\n" : "HOMEKEY_ERR\n");
       } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
         // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
         // top left, held ms milliseconds (default: lifted on the next loop pass).
@@ -1241,6 +1278,15 @@ void loop() {
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
+#if LAMPLIGHT
+  constexpr unsigned long FONT_PRELOAD_IDLE_MS = 1500;
+  // Not in safe mode: if these files are what crashes, loading them here would crash again.
+  if (lamplight::enabled() && !LAMP_FONTS.isLoaded() && millis() - lastInputTime >= FONT_PRELOAD_IDLE_MS &&
+      activityManager.isNightLightScreen()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) LAMP_FONTS.preload();
+  }
+#endif
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep() || debugWifiConnecting ||
       (debugWebServer && debugWebServer->isRunning())) {

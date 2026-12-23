@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "Epub.h"
+#include "LampNotes.h"
 #include "ReaderRenderSpec.h"
 
 class Page;
@@ -47,6 +48,9 @@ class Section {
     std::string tmpHtmlPath;
     bool reusedHtml = false;
     CssParser* cssParser = nullptr;
+#if LAMPLIGHT
+    lamplight::Notes notes;
+#endif
     // HTML byte progress, for estimating the section's total page count while it's still building.
     uint32_t bytesConsumed = 0;
     uint32_t totalBytes = 0;

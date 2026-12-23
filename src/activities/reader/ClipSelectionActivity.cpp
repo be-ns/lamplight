@@ -20,6 +20,11 @@
 #include "clippings/SelectionGeometry.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
+#if LAMPLIGHT
+#include "HapticFeedback.h"
+#include "ReaderUtils.h"
+#include "lamplight/LampNight.h"
+#endif
 #include "util/DictionaryRegistry.h"
 #include "util/WordSelectionInput.h"
 
@@ -111,13 +116,25 @@ void ClipSelectionActivity::onEnter() {
   }
   currentPageOffset = words[selected].pageOffset;
   if (initialX >= 0) {
-    const int hit = wordAt(initialX, initialY);
+    int hit = wordAt(initialX, initialY);
+#if LAMPLIGHT
+    if (pageExtras && hit < 0) hit = dragWordAt(initialX, initialY);  // between two words
+#endif
     if (hit < 0) {
       cancel();
       return;
     }
     selected = rangeStart = hit;
     ignoreInitialTouch = true;
+#if LAMPLIGHT
+    if (pageExtras) {
+      ignoreInitialTouch = false;
+      finger = {initialX, initialY};
+      touchDragStartX = initialX;
+      touchDragStartY = initialY;
+      touchDragSelecting = true;
+    }
+#endif
   }
   requestUpdate();
 }
@@ -333,6 +350,25 @@ bool ClipSelectionActivity::isWithinCurrentPageEndDwellSlop(const int x, const i
          y < wordY + word.height + TOUCH_PAGE_END_DWELL_SLOP_PX;
 }
 
+// Hold at the bottom edge or on the final word to extend onto the next page.
+void ClipSelectionActivity::extendByDwell(const int x, const int y) {
+  const int nextPageStart = nextPageStartIndexForTouchDrag();
+  if (nextPageStart < 0 ||
+      (!isWithinCurrentPageEndDwellSlop(x, y) && !isWithinCurrentPageEndDwellSlop(x + dragOffsetX, y + dragOffsetY))) {
+    touchDragPageEndIndex = -1;
+    return;
+  }
+  const unsigned long now = millis();
+  if (touchDragPageEndIndex != nextPageStart) {
+    touchDragPageEndIndex = nextPageStart;
+    touchDragPageEndHeldSince = now;
+  } else if (now - touchDragPageEndHeldSince >= TOUCH_PAGE_ADVANCE_HOLD_MS) {
+    touchDragPageEndIndex = -1;
+    selectIndex(nextPageStart);
+    dragOffsetX = dragOffsetY = 0;
+  }
+}
+
 void ClipSelectionActivity::moveVertical(const int direction) {
   const int targetRow = static_cast<int>(words[selected].row) + direction;
   if (targetRow < 0 || targetRow >= rowCount) return;
@@ -484,6 +520,12 @@ void ClipSelectionActivity::loop() {
     loopButtons();
     return;
   }
+#if LAMPLIGHT
+  if (pageExtras) {
+    loopFromHold();
+    return;
+  }
+#endif
 
   RenderLock lock;
   if (actionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
@@ -531,22 +573,7 @@ void ClipSelectionActivity::loop() {
         selectIndex(hit);
       }
 
-      // Hold at the bottom edge or on the final word to extend onto the next page.
-      const int nextPageStart = nextPageStartIndexForTouchDrag();
-      if (nextPageStart >= 0 && (isWithinCurrentPageEndDwellSlop(touchX, touchY) ||
-                                 isWithinCurrentPageEndDwellSlop(touchX + dragOffsetX, touchY + dragOffsetY))) {
-        const unsigned long now = millis();
-        if (touchDragPageEndIndex != nextPageStart) {
-          touchDragPageEndIndex = nextPageStart;
-          touchDragPageEndHeldSince = now;
-        } else if (now - touchDragPageEndHeldSince >= TOUCH_PAGE_ADVANCE_HOLD_MS) {
-          touchDragPageEndIndex = -1;
-          selectIndex(nextPageStart);
-          dragOffsetX = dragOffsetY = 0;
-        }
-      } else {
-        touchDragPageEndIndex = -1;
-      }
+      extendByDwell(touchX, touchY);
       return;
     }
     touchDragSelecting = false;
@@ -842,6 +869,13 @@ void ClipSelectionActivity::render(RenderLock&&) {
     return;
   }
 
+#if LAMPLIGHT
+  if (pageExtras) {
+    renderFromHold();
+    return;
+  }
+#endif
+
   if (renderIncremental()) {
     return;
   }
@@ -872,3 +906,170 @@ void ClipSelectionActivity::render(RenderLock&&) {
   lastRenderedRangeStart = rangeStart;
   lastRenderedSelected = selected;
 }
+
+#if LAMPLIGHT
+
+namespace {
+// Keep and Look up take the place of the folio, so that no word is covered.
+constexpr int CHOICES_FROM_BOTTOM = 78;
+constexpr int CHOICES_HEIGHT = 64;
+constexpr int CHOICES_WIDTH = 424;
+constexpr int GRIP = 9;    // the diamond at each end of the selection
+constexpr int REACH = 30;  // and how far from it a finger still takes hold of it
+constexpr int LINE = 3;
+}  // namespace
+
+bool ClipSelectionActivity::onText(const GfxRenderer& renderer, const Page& page, const int fontId, const int x,
+                                   const int y) {
+  const int height = renderer.getLineHeight(fontId);
+  return std::any_of(page.elements.begin(), page.elements.end(), [&](const auto& element) {
+    if (element->getTag() != TAG_PageLine || y < element->yPos || y >= element->yPos + height) return false;
+    const auto& block = static_cast<const PageLine&>(*element).getBlock();
+    if (!block || !block->valid() || block->wordCount() == 0) return false;
+    const uint16_t last = block->wordCount() - 1;
+    const auto style = static_cast<EpdFontFamily::Style>(block->wordStyle(last) & ~EpdFontFamily::UNDERLINE);
+    const int end = element->xPos + block->wordXpos(last) +
+                    renderer.getTextAdvanceX(block->wordFontId(last, fontId), block->laidOutWord(last), style);
+    return x >= element->xPos + block->wordXpos(0) - GRIP && x < end + GRIP;
+  });
+}
+
+LampRect ClipSelectionActivity::choice(const int index) const {
+  const int width = CHOICES_WIDTH / CHOICES;
+  return {(renderer.getScreenWidth() - CHOICES_WIDTH) / 2 + index * width,
+          renderer.getScreenHeight() - CHOICES_FROM_BOTTOM, width, CHOICES_HEIGHT};
+}
+
+int ClipSelectionActivity::distance(const Point& a, const Point& b) {
+  return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
+}
+
+ClipSelectionActivity::Point ClipSelectionActivity::end(const bool first) const {
+  const WordBox& word = words[first ? std::min(rangeStart, selected) : std::max(rangeStart, selected)];
+  const int under = word.y + renderer.getFontAscenderSize(fontId) + GRIP;
+  return {first != word.isRtl ? word.x - LINE : word.x + word.width + LINE, under};
+}
+
+// Whether the finger took hold of an end of the selection.
+bool ClipSelectionActivity::grab(const Point& at) {
+  const int first = std::min(rangeStart, selected);
+  const int last = std::max(rangeStart, selected);
+  const bool hasFirst = words[first].pageOffset == currentPageOffset && distance(at, end(true)) <= REACH;
+  const bool hasLast = words[last].pageOffset == currentPageOffset && distance(at, end(false)) <= REACH;
+  if (!hasFirst && !hasLast) return false;
+  const bool takeFirst = hasFirst && (!hasLast || distance(at, end(true)) < distance(at, end(false)));
+  selected = takeFirst ? first : last;
+  rangeStart = takeFirst ? last : first;
+  dragOffsetX = words[selected].x + words[selected].width / 2 - at.x;
+  dragOffsetY = words[selected].y + words[selected].height / 2 - at.y;
+  return true;
+}
+
+// A refresh holds the lock for half a second. The finger is followed all that time, and what it
+// did counts as soon as the lock is free.
+void ClipSelectionActivity::loopFromHold() {
+  int x = 0;
+  int y = 0;
+  const bool held = mappedInput.isScreenTouchHeld(x, y);
+  if (held) finger = {x, y};
+  if (mappedInput.wasScreenTouchPressed(x, y)) pressed = finger = {x, y};
+  if (mappedInput.wasScreenTapped(x, y)) tapped = {x, y};
+
+  RenderLock lock(RenderLock::Mode::Try);
+  if (!lock.ownsLock()) return;
+  if (actionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return;
+
+  if (!touchDragSelecting && pressed && grab(*pressed)) {
+    touchDragSelecting = true;
+    touchDragHasMoved = false;
+    touchDragStartX = pressed->x;
+    touchDragStartY = pressed->y;
+    touchDragPageEndIndex = -1;
+  }
+  pressed.reset();
+
+  if (touchDragSelecting) {
+    touchDragHasMoved |= distance(finger, {touchDragStartX, touchDragStartY}) >= TOUCH_DRAG_MOVEMENT_PX;
+    if (touchDragHasMoved) {
+      selectIndex(dragWordAt(finger.x + dragOffsetX, finger.y + dragOffsetY));
+      if (held) extendByDwell(finger.x, finger.y);
+    }
+    if (!held) {
+      touchDragSelecting = false;
+      tapped.reset();
+      requestUpdate();
+    }
+    return;
+  }
+
+  if (tapped) {
+    const Point at = *tapped;
+    tapped.reset();
+    for (int i = 0; i < CHOICES; ++i) {
+      if (!choice(i).contains(at.x, at.y)) continue;
+      haptic_feedback::touchAction();
+      confirmSelection(i == 0 ? ClippingResult::Action::Clip : ClippingResult::Action::Lookup);
+      return;
+    }
+    if (!selectionContains(at.x, at.y)) cancel();
+    return;
+  }
+  handleButtons(Input::buttonEdges(mappedInput));
+}
+
+void ClipSelectionActivity::renderFromHold() {
+  const Page& page = pageAt(currentPageOffset);
+  renderer.clearScreen();
+  auto scope = renderer.getFontCacheManager()->createPrewarmScope();
+  page.render(renderer, fontId, marginLeft, marginTop);
+  scope.endScanAndPrewarm();
+  pageExtras(page, currentPageOffset, touchDragSelecting);
+  renderer.setDitherImagesInBw(true);
+  page.render(renderer, fontId, marginLeft, marginTop);
+  renderer.setDitherImagesInBw(false);
+
+  LampPen pen(renderer);
+  const int first = std::min(rangeStart, selected);
+  const int last = std::max(rangeStart, selected);
+  for (int i = first; i <= last;) {
+    // One line of text at a time.
+    const WordBox& word = words[i];
+    int left = word.x;
+    int right = word.x + word.width;
+    for (; i <= last && words[i].row == word.row && words[i].pageOffset == word.pageOffset; ++i) {
+      left = std::min<int>(left, words[i].x);
+      right = std::max(right, words[i].x + words[i].width);
+    }
+    if (word.pageOffset != currentPageOffset) continue;
+    const int under = word.y + renderer.getFontAscenderSize(fontId) + GRIP;
+    pen.fill({left, under - LINE / 2, right - left, LINE});
+  }
+  for (const bool start : {true, false}) {
+    if (words[start ? first : last].pageOffset != currentPageOffset) continue;
+    const Point at = end(start);
+    pen.node(at.x, at.y, GRIP + 2, false);
+    pen.node(at.x, at.y, GRIP);
+  }
+
+  if (!touchDragSelecting) {
+    const bool night = LAMP_NIGHT.isNight();
+    for (int i = 0; i < CHOICES; ++i) {
+      const LampRect cell = choice(i);
+      const bool filled = i == 0 && !night;
+      if (filled) {
+        pen.fill(cell);
+      } else {
+        pen.frame(cell, i == 0 ? 2 : 1);
+      }
+      pen.text(lamptype::BUTTON_SMALL, cell.x + cell.w / 2, cell.y + 40,
+               I18N.get(i == 0 ? StrId::STR_LAMP_KEEP : StrId::STR_LAMP_LOOK_UP), LampPen::Align::Center, cell.w - 16,
+               !filled);
+    }
+  }
+
+  // Like a page turn: only the points that change are driven, and the gray edges of the letters stay.
+  const ReaderUtils::ReaderRefreshScope readerRefresh;
+  renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+#endif

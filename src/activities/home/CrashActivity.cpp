@@ -4,8 +4,10 @@
 #include <HalSystem.h>
 #include <I18n.h>
 
+#include "CrossPointSettings.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "lamplight/LampBoot.h"
 
 void CrashActivity::onEnter() {
   Activity::onEnter();
@@ -56,6 +58,16 @@ void CrashActivity::render(RenderLock&&) {
     renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
     y += lineHeight;
   }
+
+#if LAMPLIGHT
+  if (!lamplight::enabled() && SETTINGS.lamplight) {
+    y += metrics.verticalSpacing * 2;
+    for (const auto& line : renderer.wrappedText(UI_10_FONT_ID, tr(STR_LAMP_SAFE_MODE), contentWidth, 5)) {
+      renderer.drawText(UI_10_FONT_ID, x, y, line.c_str());
+      y += lineHeight;
+    }
+  }
+#endif
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

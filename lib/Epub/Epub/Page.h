@@ -19,6 +19,9 @@ enum PageElementTag : uint8_t {
   TAG_PageHorizontalRule = 3,
   TAG_PageDropCap = 4,
   TAG_PageBorderBox = 5,
+#if LAMPLIGHT
+  TAG_PageNoteLine = 6,
+#endif
 };
 
 // represents something that has been added to a page
@@ -36,6 +39,9 @@ class PageElement {
 // a line from a block element
 class PageLine final : public PageElement {
   std::unique_ptr<TextBlock> block;
+#if LAMPLIGHT
+  bool note = false;  // a line of a note at the foot of the page, which is no part of the chapter's text
+#endif
 
  public:
   PageLine(std::unique_ptr<TextBlock> block, const int16_t xPos, const int16_t yPos)
@@ -43,7 +49,12 @@ class PageLine final : public PageElement {
   const TextBlock* getBlock() const { return block.get(); }
   void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
   bool serialize(HalFile& file) override;
+#if LAMPLIGHT
+  void setNote() { note = true; }
+  PageElementTag getTag() const override { return note ? TAG_PageNoteLine : TAG_PageLine; }
+#else
   PageElementTag getTag() const override { return TAG_PageLine; }
+#endif
   static std::unique_ptr<PageLine> deserialize(HalFile& file);
 };
 

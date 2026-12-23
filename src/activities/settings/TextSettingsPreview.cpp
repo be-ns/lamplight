@@ -14,6 +14,7 @@
 
 #include "CrossPointSettings.h"
 #include "fontIds.h"
+#include "lamplight/PageFrame.h"
 
 namespace textsettings {
 
@@ -54,6 +55,9 @@ void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, in
     }
   }
 
+#if LAMPLIGHT
+  parsed.setRaggedIfNarrow(ParsedText::narrowestJustified(renderer, fontId), textWidth);
+#endif
   parsed.layoutAndExtractLines(
       renderer, fontId, static_cast<uint16_t>(textWidth),
       [&layout](std::unique_ptr<TextBlock> line, uint32_t) { layout.lines.push_back(std::move(line)); }, true,
@@ -82,8 +86,16 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   const int lineH = renderer.getTextHeight(fontId);
   if (lineH <= 0) return;
 
-  const int textLeft = left + SETTINGS.screenMargin;
-  const int textWidth = width - 2 * SETTINGS.screenMargin;
+  int textLeft = left + SETTINGS.screenMargin;
+  int textWidth = width - 2 * SETTINGS.screenMargin;
+#if LAMPLIGHT
+  if (lamplight::layoutOn) {
+    // The same lines as on the page.
+    const PageFrame frame = PageFrame::of(renderer);
+    textLeft = std::max(left, frame.left);
+    textWidth = std::min(left + width, renderer.getScreenWidth() - frame.right) - textLeft;
+  }
+#endif
   if (textWidth <= 0) return;
 
   const float compression = SETTINGS.getReaderLineCompression();

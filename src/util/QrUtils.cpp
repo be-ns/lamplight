@@ -7,12 +7,12 @@
 #include <memory>
 
 #include "Logging.h"
+#include "lamplight/LampBoot.h"
 
 void QrUtils::drawQrCode(const GfxRenderer& renderer, const Rect& bounds, const std::string& textPayload) {
   // Dynamically calculate the QR code version based on text length
-  // Version 4 holds ~114 bytes, Version 10 ~395, Version 20 ~1066, up to 40
-  // qrcode.h max version is 40.
-  // Formula: approx version = size / 26 + 1 (very rough estimate, better to find best fit)
+  // The library does not check whether the text fits: past these limits it draws a code
+  // that no phone can read. They are for any bytes, with ECC_LOW.
   size_t len = textPayload.length();
 
   // Truncate to max QR capacity at a UTF-8 safe boundary to avoid splitting multi-byte sequences
@@ -30,6 +30,11 @@ void QrUtils::drawQrCode(const GfxRenderer& renderer, const Rect& bounds, const 
   if (len > 395) version = 20;
   if (len > 1066) version = 30;
   if (len > 2110) version = 40;
+#if LAMPLIGHT
+  // The library does not check whether the text fits. The limits above hold for digits and
+  // capitals; other text needs these, or no phone can read the code.
+  if (lamplight::enabled()) version = len > 1732 ? 40 : len > 858 ? 30 : len > 271 ? 20 : len > 78 ? 10 : 4;
+#endif
 
   // Make sure we have a large enough buffer on the heap to avoid blowing the stack
   uint32_t bufferSize = qrcode_getBufferSize(version);

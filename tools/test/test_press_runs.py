@@ -177,9 +177,15 @@ class Lessons(Folder):
     def test_links_are_listed_on_the_last_page(self):
         pages = self.build("See [the ledger](https://ledger.example/1871?utm_source=x) and [it](https://ledger.example/2).")
         self.assertIn("See the ledger and it.", pages["example.xhtml"])
-        self.assertIn('<p class="source">the ledger<br/>ledger.example/1871</p>', pages["sources.xhtml"])
+        self.assertIn('<p class="source"><em>the ledger</em><br/>ledger.example/1871</p>', pages["sources.xhtml"])
         self.assertIn("ledger.example/2", pages["sources.xhtml"])
         self.assertIn("sources.xhtml", pages["nav.xhtml"])
+
+    def test_a_long_address_is_broken_without_a_hyphen(self):
+        pages = self.build("See [the ledger](https://ledger.example/the/book/of/the/guild/of/masons/and/carpenters/1871).")
+        address = pages["sources.xhtml"].partition("</em><br/>")[2].partition("</p>")[0]
+        self.assertIn("/<br/>", address)
+        self.assertEqual(address.replace("<br/>", ""), "ledger.example/the/book/of/the/guild/of/masons/and/carpenters/1871")
 
     def test_a_lesson_without_links_has_no_such_page(self):
         self.assertNotIn("sources.xhtml", self.build("Plain."))

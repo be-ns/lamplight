@@ -276,6 +276,14 @@ struct Settings {
     return spec;
   }
 } SETTINGS;
+struct PageFrame {
+  int top = 0, right = 0, bottom = 0, left = 0;
+  static PageFrame of(const GfxRenderer& renderer) {
+    PageFrame frame;
+    renderer.getOrientedViewableTRBL(&frame.top, &frame.right, &frame.bottom, &frame.left);
+    return frame;
+  }
+};
 struct SavedClippings {
   Clipping clipping;
   bool hasClippings() const { return true; }

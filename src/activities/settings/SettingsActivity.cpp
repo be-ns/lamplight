@@ -40,6 +40,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
+#include "lamplight/LampSettingsRows.h"
 #include "util/PluginEvents.h"
 
 namespace fui = freeink::ui;
@@ -66,6 +67,12 @@ SettingsSection sectionFor(const SettingInfo& setting) {
     return SettingsSection::Library;
   }
   if (setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return SettingsSection::Display;
+#if LAMPLIGHT
+  if (setting.valuePtr == &CrossPointSettings::edgeLightSwipes ||
+      setting.valuePtr == &CrossPointSettings::frontlightRestoreOnWake) {
+    return SettingsSection::Light;
+  }
+#endif
   if (setting.category == StrId::STR_CAT_DISPLAY) return SettingsSection::Display;
   if (setting.category == StrId::STR_CAT_READER) return SettingsSection::Reader;
   if (setting.category == StrId::STR_CAT_CONTROLS) return SettingsSection::Controls;
@@ -103,7 +110,11 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
 }
 
 // Device-only action rows added per section, beyond the shared list.
+#if LAMPLIGHT
+constexpr size_t EXTRA_ROWS_PER_SECTION = 12;
+#else
 constexpr size_t EXTRA_ROWS_PER_SECTION = 6;
+#endif
 }  // namespace
 
 void SettingsActivity::rebuildSettings() {
@@ -135,6 +146,9 @@ void SettingsActivity::rebuildSettings() {
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
+#if LAMPLIGHT
+  lamplight::addSettingsRows(section, settings, renderer, mappedInput);
+#endif
   if (section == SettingsSection::Controls) {
     // Remapping assigns four roles to four distinct physical front keys.
     const bool canRemapFront = !BoardConfig::hasTouch() && BoardConfig::hasHorizontalKeys();
@@ -213,7 +227,11 @@ void SettingsActivity::rebuildSettings() {
   // itself either way.
   if (!BoardConfig::isPicco()) {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
+#if LAMPLIGHT
+    addAction(SettingsSection::Network, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
+#else
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
+#endif
   }
   addAction(SettingsSection::General, StrId::STR_ABOUT, SettingAction::About);
   rebuildRowItems();
@@ -598,7 +616,9 @@ void SettingsActivity::toggleSelectedSetting() {
         }
         break;
       case SettingAction::None:
-        // Do nothing
+#if LAMPLIGHT
+        if (setting.valueSetter) setting.valueSetter(0);  // a row of lamplight::addSettingsRows
+#endif
         break;
     }
     return;  // Results will be handled in the result handler, so we can return early here

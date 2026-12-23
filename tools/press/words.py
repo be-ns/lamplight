@@ -6,8 +6,10 @@ import unicodedata
 from urllib.parse import urljoin, urlsplit
 
 WORDS_A_MINUTE = 230
-# Yes and no as signs that all the reader's fonts have. Without them both would be the same empty box.
-SIGNS = str.maketrans(dict.fromkeys("✓✔☑", "√") | dict.fromkeys("✗✘✕✖☒", "×"))
+# Signs that the reader's fonts don't have, and what to set instead. Without this all would be the same empty box.
+SIGNS = str.maketrans(dict.fromkeys("✓✔☑", "√") | dict.fromkeys("✗✘✕✖☒", "×") |
+                      {"‑": "-", "⁻": "¯", "ɑ": "α", "ḵ": "k", "⅐": "¹⁄₇", "⅑": "¹⁄₉", "⅒": "¹⁄₁₀", "⅕": "¹⁄₅",
+                       "⅖": "²⁄₅", "⅗": "³⁄₅", "⅘": "⁴⁄₅", "⅙": "¹⁄₆", "⅚": "⁵⁄₆", "℃": "°C", "℉": "°F"})
 NAME_LIMIT = 60
 # Letters that Unicode does not split into a plain letter and an accent.
 PLAIN = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ß": "ss", "ł": "l",

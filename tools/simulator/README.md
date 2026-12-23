@@ -59,9 +59,10 @@ One command a line, `#` starts a comment. Coordinates are pixels of the upright 
 | `shot NAME` | save `NAME.png` |
 | `text NAME` | save `NAME.text.jsonl`, the text on the glass |
 | `sleep` | hold Power until the device is in deep sleep |
-| `wake` | hold Power while asleep |
+| `wake [down]` | hold Power while asleep, with the Down key for the card installer |
 | `crash` | restart as after a panic |
 | `clock SECONDS` | set the clock forward; no time passes for the firmware |
+| `battery PERCENT` | charge of the battery from now on, 80 at the start |
 
 While the device sleeps, touches and keys other than Power are logged as `ignored`. A device that falls asleep during a `wait` stays asleep for the rest of it.
 
@@ -97,4 +98,4 @@ Time is virtual. All tasks run on one thread, and the clock moves only when ever
 - **USB Drive and updates**: the cable is never connected; flash writes fail.
 - **Protected books**: there are no ciphers, so they do not open.
 - **Vector code**: image routines run in C++, not the ESP32-S3 assembly.
-- **Charging**: the battery is always at 80 percent.
+- **Charging**: the battery holds the charge that the script gives it.

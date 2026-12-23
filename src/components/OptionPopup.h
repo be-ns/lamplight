@@ -310,6 +310,15 @@ class OptionPopup {
   bool isActive() const { return active; }
   const char* optionLabel(int index) const { return ownedStrings[index].c_str(); }
 
+  // For a screen that draws the options itself.
+  const std::string& heading() const { return title; }
+  int optionCount() const { return static_cast<int>(ownedStrings.size()); }
+  int selected() const { return selectedIndex; }
+  void choose(const int index) {
+    selectedIndex = index;
+    confirmSelection();
+  }
+
   // Close without firing the callback (the surface under the popup is going
   // away, e.g. its host screen closes from outside the popup's own input).
   void dismiss() {

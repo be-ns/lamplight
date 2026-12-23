@@ -59,7 +59,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
 #endif
   // Night mode = inverted output polarity everywhere (ActivityManager
   // applies it to every activity), so it lives in the Display category.
-  emit(SettingInfo::Toggle(StrId::STR_NIGHT_MODE, &CrossPointSettings::screenInverted, "screenInverted",
+  emit(SettingInfo::Toggle(invertedPageName(), &CrossPointSettings::screenInverted, "screenInverted",
                            StrId::STR_CAT_DISPLAY));
 
   // --- Reader ---

@@ -17,19 +17,15 @@ from .fetch import Fetcher, Missing, Stop
 from .pictures import Pictures, lacking
 from .words import file_name, length, plain, within
 
-MAKE = 2  # Raise this when the EPUBs change, so all of them are built again.
+MAKE = 5  # Raise this when the EPUBs change, so all of them are built again.
 REPORT = "press-report.json"
-
-
-def display_font(fonts: Path) -> Path:
-    return fonts / "LamplightDisplay" / "LamplightDisplay-Regular.ttf"
 
 
 class Archive:
     def __init__(self, card: Path, fetcher: Fetcher, redraws: Path, say: Callable[[str], None] = print):
         self.card, self.fetcher, self.redraws, self.say = card, fetcher, redraws, say
         self.fonts = card / ".fonts"
-        self.face = opener.Face(display_font(self.fonts))
+        self.faces = opener.Faces(self.fonts)
         report = files.read_json(card / REPORT)
         # By address. Articles without a collection are looked at again on every run.
         self.articles = {entry["url"]: entry for entry in (report or {}).get("articles", []) if entry["set"]}
@@ -184,26 +180,25 @@ class Archive:
         part, order = divmod(entry["number"] - 1, ISSUE_PIECES)
         key = where.key + (f"-{part + 1}" if part else "")
         byline = " and ".join(filter(None, [", ".join(found.authors[:-1]), found.authors[-1]]))
-        stack = opener.stack(found.title, self.face, opener.room_for_title(found.standfirst, byline))
-        pages = [("opener", found.title,
-                  opener.page(stack, found.standfirst, byline, f"{length(words)} · {where.label}")),
-                 ("text", "Article", body.markup)]
+        front = opener.Opener(found.title, found.standfirst, byline, self.faces)
+        first, images = front.page(magazine.NAME, (length(words), where.label))
+        pages = [("opener", found.title, first), ("text", "Article", body.markup)]
         if body.sources:
-            pages.append(("sources", "Sources", sources(body.sources)))
-        pages.append(("end", "About this article", end(found, byline, where.label, piece.url)))
+            pages.append(("sources", "Sources", sources(body.sources, self.faces)))
+        pages.append(("end", "About this article", end(found, byline, where.label, piece.url, self.faces)))
         name = file_name(order + 1, found.title)
         book = epub.Book(found.title, found.authors, piece.url, found.published,
-                         found.title + first_letters(body.markup), pages, pictures.files)
+                         found.title + first_letters(body.markup), magazine.NAME, pages, images | pictures.files)
         path = Path(magazine.NAME) / key / name
         old = self.card / entry.get("file", path)
-        epub.write(self.card / path, book, display_font(self.fonts))
+        epub.write(self.card / path, book, self.fonts)
         if old != self.card / path:
             old.unlink(missing_ok=True)
         added = entry.get("piece", {}).get("added") or date.today().isoformat()
         entry |= {"status": "built", "reason": "", "stamp": self._stamp(entry), "title": found.title,
                   "file": path.as_posix(), "again": bool(failed)}
         entry["piece"] = {
-            "file": name, "order": order + 1, "title": found.title, "title_stack": stack,
+            "file": name, "order": order + 1, "title": found.title, "title_stack": front.stack,
             "standfirst": found.standfirst, "author": byline, "topic": piece.topic, "words": words,
             "published": found.published, "added": added, "shelf": "back"}
 
@@ -263,11 +258,15 @@ def first_letters(markup: str) -> str:
     return "" if first is None else "".join(first.itertext())[:4]
 
 
-def sources(found: list[tuple[str, str]]) -> str:
+def sources(found: list[tuple[str, str]], faces: opener.Faces) -> str:
     """The article's links in the order of the text, with addresses to type or copy."""
-    lines = [f'<p class="source">{escape(words, quote=False)}<br/>{escape(shown(address), quote=False)}</p>'
+    lines = [f'<p class="source"><em>{escape(words, quote=False)}</em><br/>{in_lines(shown(address), faces)}</p>'
              for words, address in found]
     return "\n".join(["<h2>Sources</h2>", *lines])
+
+
+def in_lines(address: str, faces: opener.Faces) -> str:
+    return "<br/>".join(escape(line, quote=False) for line in faces.address(address))
 
 
 def shown(address: str) -> str:
@@ -276,13 +275,16 @@ def shown(address: str) -> str:
     return parts.netloc.removeprefix("www.") + parts.path.rstrip("/") + (f"?{query}" if query else "")
 
 
-def end(found: magazine.Article, byline: str, label: str, address: str) -> str:
+def end(found: magazine.Article, byline: str, label: str, address: str, faces: opener.Faces) -> str:
     """The last page: who wrote it, when, and where it is."""
-    lines = ["<h2>About the author</h2>", f'<p class="open">{escape(found.bio, quote=False)}</p>'] if found.bio else []
+    who = "About the authors" if len(found.authors) > 1 else "About the author"
+    lines = [f"<h2>{who}</h2>"] if found.bio else []
+    lines += [f"<p>{escape(text, quote=False)}</p>" for text in found.bio]
+    lines[1:2] = [line.replace("<p>", '<p class="open">') for line in lines[1:2]]
     lines += ["<h2>This article</h2>", f'<p class="open">{escape(found.title, quote=False)}</p>',
               f'<p class="source">By {escape(byline, quote=False)}</p>']
     day = date.fromisoformat(found.published)
     lines += [f'<p class="source">Published {day.day} {day:%B %Y}</p>',
-              f'<p class="source">{magazine.NAME}, {label}</p>', f'<p class="source">{escape(address)}</p>',
+              f'<p class="source">{magazine.NAME}, {label}</p>', f'<p class="source">{in_lines(address, faces)}</p>',
               '<p class="source">A personal reading copy. Please don’t share it.</p>']
     return "\n".join(lines)

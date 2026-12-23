@@ -13,6 +13,7 @@
 #include <cstring>
 #include <new>
 
+#include "Epub/LampLayout.h"
 #include "Epub/converters/DirectPixelWriter.h"
 #include "Epub/converters/ImageDecoderFactory.h"
 
@@ -32,10 +33,12 @@ ImageBlock::ImageBlock(const std::string& imagePath, const std::string& srcPath,
 
 void* ImageBlock::extractCtx = nullptr;
 ImageBlock::ExtractFn ImageBlock::extractFn = nullptr;
+std::string ImageBlock::imageFolder;
 
-void ImageBlock::setExtractor(void* ctx, ExtractFn fn) {
+void ImageBlock::setExtractor(void* ctx, ExtractFn fn, std::string folder) {
   extractCtx = ctx;
   extractFn = fn;
+  imageFolder = std::move(folder);
 }
 
 namespace {
@@ -433,6 +436,14 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
 
   // Try to render from cache first
   std::string cachePath = getCachePath(imagePath);
+#if LAMPLIGHT
+  // A picture without grays is dithered twice, once for the cache and once for the page. The two patterns
+  // fit only where it was decoded: one pixel aside, the dark tones run together. So keep a copy for each
+  // of the four places in the 2 x 2 pattern.
+  if (lamplight::layoutOn && renderer.imagesDitheredInBw()) {
+    cachePath += static_cast<char>('0' + ((y & 1) << 1 | (x & 1)));
+  }
+#endif
   if (renderFromCache(renderer, cachePath, x, y, width, height)) {
     renderer.preserveImagePolarity(x, y, width, height);
     return;  // Successfully rendered from cache
@@ -517,5 +528,7 @@ std::unique_ptr<ImageBlock> ImageBlock::deserialize(HalFile& file) {
   int16_t w, h;
   serialization::readPod(file, w);
   serialization::readPod(file, h);
+  const size_t slash = path.rfind('/');
+  if (!imageFolder.empty() && slash != std::string::npos) path.replace(0, slash, imageFolder);
   return std::unique_ptr<ImageBlock>(new (std::nothrow) ImageBlock(path, src, w, h));
 }

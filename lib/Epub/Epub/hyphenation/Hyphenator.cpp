@@ -7,6 +7,7 @@
 #include <cassert>
 #include <vector>
 
+#include "../LampLayout.h"
 #include "HyphenationCommon.h"
 #include "LanguageHyphenator.h"
 #include "LanguageRegistry.h"
@@ -86,6 +87,9 @@ std::vector<Hyphenator::BreakInfo> buildExplicitBreakInfos(const std::vector<Cod
     if (!isExplicitHyphen(cp) || !isAlphabetic(cps[i - 1].value) || !isAlphabetic(cps[i + 1].value)) {
       continue;
     }
+#if LAMPLIGHT
+    if (lamplight::layoutOn && cp == 0x2011) continue;  // no line ends after a non-breaking hyphen
+#endif
     // Offset points to the next codepoint so rendering starts after the hyphen marker.
     breaks.push_back({cps[i + 1].byteOffset, isSoftHyphen(cp)});
   }

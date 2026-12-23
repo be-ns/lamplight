@@ -73,6 +73,43 @@ bool containsCjkBreakableCodepoint(const std::string& text) {
   return false;
 }
 
+#if LAMPLIGHT
+bool containsHangul(const std::string_view text) {
+  const auto* ptr = reinterpret_cast<const unsigned char*>(text.data());
+  const auto* const end = ptr + text.size();
+  while (ptr < end) {
+    if (*ptr < 0xE1) {
+      ++ptr;  // no Hangul starts below E1, nor in the middle of a letter
+    } else if (utf8IsHangul(utf8NextCodepoint(&ptr))) {
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
+#if LAMPLIGHT
+constexpr uint32_t ZERO_WIDTH_SPACE = 0x200B;
+constexpr uint32_t WORD_JOINER = 0x2060;
+constexpr uint32_t ZERO_WIDTH_NO_BREAK_SPACE = 0xFEFF;
+constexpr uint32_t NARROW_NO_BREAK_SPACE = 0x202F;
+
+// Text that addWordWithoutInvisible() has to look at.
+bool containsInvisible(const std::string_view text) {
+  const auto* ptr = reinterpret_cast<const unsigned char*>(text.data());
+  const auto* const end = ptr + text.size();
+  while (ptr < end) {
+    if (*ptr != 0xE2 && *ptr != 0xEF) {
+      ++ptr;  // no such character starts here, nor in the middle of another
+      continue;
+    }
+    const uint32_t cp = utf8NextCodepoint(&ptr);
+    if (cp == NARROW_NO_BREAK_SPACE || lamplight::drawsNothing(cp)) return true;
+  }
+  return false;
+}
+#endif
+
 uint32_t countCodepoints(const std::string_view text) {
   const auto* ptr = reinterpret_cast<const unsigned char*>(text.data());
   const auto* const end = ptr + text.size();
@@ -370,6 +407,43 @@ bool splitLeavesEnough(const std::vector<CodepointInfo>& cps, const size_t offse
   }
   return before >= 2 && after >= 3 && before + after >= 6;
 }
+
+bool startsAddress(const std::string_view word) {
+  return word.find("://") != std::string_view::npos || word.find("www.") != std::string_view::npos;
+}
+
+// Where a line may end inside a web address: after a slash, or before the mark that starts its next
+// part. It gets no hyphen, because a reader would take that for a part of the address.
+std::vector<Hyphenator::BreakInfo> addressBreaks(const std::string& word) {
+  std::vector<Hyphenator::BreakInfo> breaks;
+  for (size_t i = 1; i + 1 < word.size(); ++i) {
+    const bool afterSlash = word[i - 1] == '/' && word[i] != '/';
+    if (afterSlash || strchr(".?&=#_", word[i]) != nullptr) breaks.push_back({i, false});
+  }
+  return breaks;
+}
+
+// Long numbers and addresses can have parts that are wider than the line and hold no break. Those may
+// end a line after any character, without a hyphen.
+template <typename WidthOf>
+void splitWideParts(std::vector<Hyphenator::BreakInfo>& breaks, const std::vector<CodepointInfo>& cps,
+                    const size_t length, const int width, const WidthOf& widthOf) {
+  std::vector<Hyphenator::BreakInfo> added;
+  size_t from = 0;
+  for (size_t i = 0; i <= breaks.size(); ++i) {
+    const size_t to = i < breaks.size() ? breaks[i].byteOffset : length;
+    if (widthOf(from, to) > width) {
+      for (const CodepointInfo& c : cps) {
+        if (c.byteOffset > from && c.byteOffset < to && !utf8IsCombiningMark(c.value))
+          added.push_back({c.byteOffset, false});
+      }
+    }
+    from = to;
+  }
+  if (added.empty()) return;
+  breaks.insert(breaks.end(), added.begin(), added.end());
+  std::sort(breaks.begin(), breaks.end(), [](const auto& a, const auto& b) { return a.byteOffset < b.byteOffset; });
+}
 #endif
 
 }  // namespace
@@ -516,6 +590,13 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
                          const bool attachToPrevious, const uint32_t visibleTextOffset, const uint8_t linkId,
                          const uint8_t sizeSlot, const bool noSpaceBefore) {
   if (word.empty()) return;
+#if LAMPLIGHT
+  if (lamplight::layoutOn && !addingParts && (seamAhead != Seam::Plain || gapAhead || containsInvisible(word))) {
+    addWordWithoutInvisible(word, fontStyle, underline, attachToPrevious, visibleTextOffset, linkId, sizeSlot,
+                            noSpaceBefore);
+    return;
+  }
+#endif
 
   // The device fonts carry no combining-mark positioning, so EPUB text stored in NFD
   // (a base letter followed by separate combining accents -- common for Vietnamese,
@@ -787,6 +868,125 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   }
 }
 
+#if LAMPLIGHT
+// Takes invisible characters out of a word, so that it looks, measures and reads (for the dictionary
+// and for clippings) like the same word without them. What they say about line breaks goes into the
+// flags between tokens. A narrow no-break space becomes a token of its own that joins its neighbors.
+void ParsedText::addWordWithoutInvisible(const std::string& word, const EpdFontFamily::Style fontStyle,
+                                         const bool underline, bool attachToPrevious, const uint32_t visibleTextOffset,
+                                         const uint8_t linkId, const uint8_t sizeSlot, bool noSpaceBefore) {
+  // Composed first, as addWord() would: the offsets below count the characters of the source.
+  std::vector<uint32_t> composed;
+  const std::string text = utf8ComposeNfc(
+      word,
+      [](const uint32_t offset, void* context) {
+        static_cast<std::vector<uint32_t>*>(context)->push_back(offset);
+        return true;
+      },
+      &composed);
+  bool visible = false;
+  for (const auto* p = reinterpret_cast<const unsigned char*>(text.c_str()); !visible && *p;) {
+    visible = !lamplight::drawsNothing(utf8NextCodepoint(&p));
+  }
+  // Right-to-left and shaped scripts need the joiners and direction marks. They draw nothing (EpdFont).
+  const Utf8TextScan scan = utf8ScanText(text.c_str());
+  const bool keepsMarks = visible && (scan.rtl || scan.complexScript || hasRtlWord || blockStyle.isRtl);
+
+  Seam seam = attachToPrevious || noSpaceBefore ? seamAhead : Seam::Plain;
+  if (gapAhead) attachToPrevious = false;
+  seamAhead = Seam::Plain;
+  gapAhead = false;
+  uint32_t seamOffset = visibleTextOffset;
+
+  const auto addToken = [&](std::string token, const uint32_t offset, const bool breakable) {
+    const size_t first = words.size();
+    addingParts = true;
+    addWord(std::move(token), fontStyle, underline, attachToPrevious, offset, linkId, sizeSlot, breakable);
+    addingParts = false;
+    if (seam == Seam::Joined && first > 0 && words.size() > first) {
+      wordContinues[first] = true;
+      wordNoSpaceBefore[first] = false;
+    }
+  };
+  const auto addPart = [&](const std::string_view part, const uint32_t offset) {
+    if (!attachToPrevious && !noSpaceBefore) {
+      // A space, then a joiner: the space may not end a line.
+      if (seam == Seam::Joined && !words.empty())
+        addToken(" ", seamOffset, false);
+      else
+        seam = Seam::Plain;
+    }
+    addToken(std::string(part), offset, noSpaceBefore || seam == Seam::Breakable);
+    seam = Seam::Plain;
+    attachToPrevious = true;
+    noSpaceBefore = false;
+  };
+
+  std::string part;           // visible characters not added yet
+  uint32_t partOffset = 0;    // of its first character
+  std::vector<size_t> joins;  // where joiners stood in it
+  const auto addCollected = [&] {
+    if (part.empty()) return;
+    size_t from = 0;
+    if (!joins.empty()) {
+      const auto hyphenations = Hyphenator::breakOffsets(part, false);
+      for (const size_t at : joins) {
+        // A cut keeps a line from ending here. Where none could end anyway the word stays whole.
+        if (at == part.size() || at == from) continue;
+        const uint32_t left = lastCodepoint(std::string_view(part).substr(0, at));
+        const uint32_t right = firstCodepoint(std::string_view(part).substr(at));
+        if (!CjkBreaks::boundaryAllowsBreak(left, right) &&
+            std::none_of(hyphenations.begin(), hyphenations.end(), [at](const auto& b) { return b.byteOffset == at; }))
+          continue;
+        addPart(std::string_view(part).substr(from, at - from), partOffset);
+        partOffset = sourceOffsetAfter(partOffset, countCodepoints(std::string_view(part).substr(from, at - from)));
+        seam = Seam::Joined;
+        from = at;
+      }
+    }
+    addPart(std::string_view(part).substr(from), partOffset);
+    if (!joins.empty() && joins.back() == part.size()) seam = Seam::Joined;
+    part.clear();
+    joins.clear();
+  };
+
+  uint32_t offset = visibleTextOffset;
+  size_t nextComposed = 0;
+  for (const auto* p = reinterpret_cast<const unsigned char*>(text.c_str()); *p;) {
+    const auto* const start = p;
+    const uint32_t cp = utf8NextCodepoint(&p);
+    const uint32_t at = offset++;
+    const bool steersLines = cp == ZERO_WIDTH_SPACE || cp == WORD_JOINER || cp == ZERO_WIDTH_NO_BREAK_SPACE;
+    if (cp == NARROW_NO_BREAK_SPACE) {
+      addCollected();
+      if (attachToPrevious || noSpaceBefore) seam = Seam::Joined;
+      addPart("\u202F", at);
+      seam = Seam::Joined;
+    } else if (lamplight::drawsNothing(cp) && (steersLines || !keepsMarks)) {
+      if (!recordAbsorbedSourceOffset(at)) return;
+      if (cp == ZERO_WIDTH_SPACE) {
+        addCollected();
+        seam = Seam::Breakable;
+      } else if (steersLines && !part.empty()) {
+        joins.push_back(part.size());
+      } else if (steersLines && seam != Seam::Breakable) {
+        seam = Seam::Joined;
+        seamOffset = at;
+      }
+    } else {
+      if (part.empty()) partOffset = at;
+      part.append(reinterpret_cast<const char*>(start), p - start);
+    }
+    for (; nextComposed < composed.size() && visibleTextOffset + composed[nextComposed] == offset; ++nextComposed) {
+      if (!recordAbsorbedSourceOffset(offset++)) return;
+    }
+  }
+  addCollected();
+  seamAhead = seam;
+  gapAhead = !attachToPrevious && !noSpaceBefore;
+}
+#endif
+
 uint8_t ParsedText::addLinkTarget(const char* href) {
   if (!href || href[0] == '\0' || strnlen(href, FOOTNOTE_HREF_LEN) >= FOOTNOTE_HREF_LEN ||
       linkTargets.size() >= UINT8_MAX) {
@@ -833,6 +1033,12 @@ int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer
     return 0;
   }
   if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
+#if LAMPLIGHT
+  // The book's own indent, and its choice of none. The setting is for books that don't say.
+  if (lamplight::layoutOn && blockStyle.textIndentDefined) {
+    return std::min<int>(blockStyle.textIndent, renderer.getLineHeight(fontId, 1.0f) * 4);
+  }
+#endif
   if (paragraphIndentSpaces == 0) return 0;
   return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;
 }
@@ -866,7 +1072,7 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   }
 
 #if LAMPLIGHT
-  minWordGap = ::scaleSpace((renderer.getLineHeight(fontId, 1.0f) * 215 + 500) / 1000, wordSpacingPercent);
+  minWordGap = ::scaleSpace(minWordGapOf(renderer, fontId), wordSpacingPercent);
   evenLines = false;
 #endif
   isNaturalAlign =
@@ -1002,6 +1208,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
       layoutAndExtractLines(renderer, fontId, viewportWidth, processLine, includeLastLine, characterSpacing,
                             wordSpacingPercent, maxLines == SIZE_MAX ? SIZE_MAX : maxLines - 1, stopRequested);
     }
+#if LAMPLIGHT
+    else if (evenLines && plainBreaks && maxLines > lineCount) {
+      layoutAndExtractLines(renderer, fontId, viewportWidth, processLine, includeLastLine, characterSpacing,
+                            wordSpacingPercent, maxLines == SIZE_MAX ? SIZE_MAX : maxLines - lineCount, stopRequested);
+    }
+#endif
   }
 }
 
@@ -1125,6 +1337,9 @@ std::vector<uint16_t> ParsedText::calculateWordWidths(const GfxRenderer& rendere
   for (size_t i = 0; i < words.size(); ++i) {
     wordWidths.push_back(measureFocusWordWidth(renderer, wordFontId(i, fontId), wordAt(i), getWordStyleAt(i),
                                                wordFocusBoundary[i], blockStyle.characterSpacing, wordSpacingPercent));
+#if LAMPLIGHT
+    if (wordAt(i) == " ") wordWidths[i] = static_cast<uint16_t>(std::max<int>(wordWidths[i], minWordGap));
+#endif
   }
 
   // Adjust widths for ruby groups to comply with JLReq standards
@@ -1611,25 +1826,34 @@ bool ParsedText::splitWordAt(const size_t wordIndex, const std::string& word, co
 }
 
 #if LAMPLIGHT
+int ParsedText::minWordGapOf(const GfxRenderer& renderer, const int fontId) {
+  return lamplight::layoutOn ? (renderer.getLineHeight(fontId, 1.0f) * 215 + 500) / 1000 : 0;
+}
+
 int ParsedText::scaleSpace(const int advance, const uint8_t percent) const {
   return std::max(::scaleSpace(advance, percent), minWordGap);
 }
 
-void ParsedText::setRaggedIfNarrow(const GfxRenderer& renderer, const int fontId, const int width) {
-  constexpr float LETTER_EM = 0.415f;  // average width in English prose, measured in Alegreya
-  constexpr float MIN_LETTERS = 32.0f;
-  if (blockStyle.alignment != CssTextAlign::Justify || blockStyle.isRtl || hasRtlWord) return;
-  if (static_cast<float>(width) < MIN_LETTERS * LETTER_EM * static_cast<float>(renderer.getLineHeight(fontId, 1.0f))) {
-    blockStyle.alignment = CssTextAlign::Left;
-  }
+int ParsedText::narrowestJustified(const GfxRenderer& renderer, const int fontId) {
+  // Its letters are as wide, on average, as those of long English texts.
+  static constexpr char PROSE[] = "She read on by the light of the lamp, which grew warmer as the house went quiet.";
+  if (!lamplight::layoutOn) return 0;
+  return renderer.getTextAdvanceX(fontId, PROSE, EpdFontFamily::REGULAR) * 32 / static_cast<int>(sizeof(PROSE) - 1);
 }
 
-// Plain left-to-right text. Ruby, right-to-left, shaped scripts and CJK keep the breakers written for them.
+void ParsedText::setRaggedIfNarrow(const int narrowest, const int width) {
+  if (width >= narrowest || blockStyle.alignment != CssTextAlign::Justify || blockStyle.isRtl || hasRtlWord) return;
+  blockStyle.alignment = CssTextAlign::Left;
+}
+
+// Plain left-to-right text. Ruby, right-to-left, shaped scripts, CJK and Korean keep the breakers
+// written for them.
 bool ParsedText::canUseTotalFit() const {
-  if (blockStyle.alignment != CssTextAlign::Justify && blockStyle.alignment != CssTextAlign::Left) return false;
+  if (!lamplight::layoutOn || plainBreaks) return false;
+  if (blockStyle.alignment == CssTextAlign::Right) return false;
   if (blockStyle.isRtl || hasRtlWord || hasComplexWord || !rubyTexts.empty() || words.size() > 2000) return false;
   for (size_t i = 0; i < words.size(); ++i) {
-    if (wordNoSpaceBefore[i] && !wordContinues[i]) return false;
+    if ((wordNoSpaceBefore[i] && !wordContinues[i]) || containsHangul(wordAt(i))) return false;
   }
   return true;
 }
@@ -1638,23 +1862,39 @@ bool ParsedText::canUseTotalFit() const {
 // so whatever is left can still be set at another width. Empty when some line can't be set.
 std::vector<size_t> ParsedText::computeTotalFitBreaks(const GfxRenderer& renderer, const int fontId,
                                                       const int pageWidth, std::vector<uint16_t>& wordWidths,
-                                                      const size_t maxLines) {
+                                                      const size_t maxLines, const bool splitAnywhere) {
   const bool justify = blockStyle.alignment == CssTextAlign::Justify;
+  const bool center = blockStyle.alignment == CssTextAlign::Center;
   const auto rightHang = [&](const uint32_t cp, const size_t word) {
     if (!justify) return 0;
     return hangPixels(renderer, wordFontId(word, fontId), cp, getWordStyleAt(word), hangPercentRight(cp));
   };
   const auto leftHang = [&](const size_t word) {
+    if (center) return 0;
     const uint32_t cp = firstCodepoint(wordAt(word));
     return hangPixels(renderer, wordFontId(word, fontId), cp, getWordStyleAt(word), hangPercentLeft(cp));
   };
 
+  const int indent = resolveFirstLineIndent(true, renderer, fontId);
+  const int narrowest = pageWidth - std::max(indent, 0);
   std::vector<totalfit::Break> breaks;
   breaks.reserve(words.size() * 2);
   breaks.push_back({0, 0, 0, 0, 0, 0, 0, static_cast<int8_t>(leftHang(0)), false, false});
   int32_t x = 0;
   uint16_t gaps = 0;
+  bool address = false;
+  // Words that touch, as those of an address in focus reading, can be too wide together.
+  size_t joinedEnd = 0;
+  bool joinedWide = false;
   for (size_t i = 0; i < words.size(); ++i) {
+    if (splitAnywhere && i == joinedEnd) {
+      int joined = i == 0 ? pageWidth - narrowest : 0;
+      do {
+        joined += wordWidths[joinedEnd++];
+      } while (joinedEnd < words.size() &&
+               !TokenBoundary::allowsBreak(wordContinues[joinedEnd], wordNoSpaceBefore[joinedEnd]));
+      joinedWide = joined > pageWidth;
+    }
     const auto wordIndex = static_cast<uint16_t>(i);
     if (i > 0) {
       const int32_t end = x;
@@ -1666,22 +1906,36 @@ std::vector<size_t> ParsedText::computeTotalFitBreaks(const GfxRenderer& rendere
                : scaleSpace(renderer.getSpaceAdvance(fontId, last, first, getWordStyleAt(i - 1)), wordSpacingPercent);
       const bool stretchableSpace = wordAt(i) == " " && i + 1 < words.size() && wordContinues[i + 1];
       if (TokenBoundary::isJustifiableGap(wordContinues[i], stretchableSpace)) ++gaps;
-      if (TokenBoundary::allowsBreak(wordContinues[i], wordNoSpaceBefore[i])) {
+      if (joinedWide || TokenBoundary::allowsBreak(wordContinues[i], wordNoSpaceBefore[i])) {
         breaks.push_back({wordIndex, 0, end, x, gapsEnd, gaps, static_cast<int8_t>(rightHang(last, i - 1)),
-                          static_cast<int8_t>(leftHang(i)), isHyphen(last), false});
+                          static_cast<int8_t>(leftHang(i)), isHyphen(last) && !splitAnywhere, false});
       }
     }
-    if (hyphenationEnabled && words[i].len >= 6) {
+    // An address may come in several words that touch.
+    address =
+        startsAddress(wordAt(i)) || (address && i > 0 && wordContinues[i] && wordAt(i) != " " && wordAt(i) != "\u202F");
+    // A word wider than the line has to break somewhere, as in the ordinary breaker, and an address
+    // gets no hyphens. Any other word is only split where hyphenation is on; centered lines keep theirs whole.
+    const int available = i == 0 ? narrowest : pageWidth;
+    const bool wide = wordWidths[i] > available;
+    if (wide || (words[i].len >= 6 && (address || (hyphenationEnabled && !center)))) {
       const std::string word{wordAt(i)};
-      const auto candidates = Hyphenator::breakOffsets(word, /*includeFallback=*/false);
-      const auto cps = candidates.empty() ? std::vector<CodepointInfo>{} : collectCodepoints(word);
-      for (const auto& candidate : candidates) {
-        const size_t offset = candidate.byteOffset;
-        const bool adds = candidate.requiresInsertedHyphen;
-        if (offset == 0 || offset >= word.size() || (adds && !splitLeavesEnough(cps, offset))) continue;
+      const int wordFont = wordFontId(i, fontId);
+      const auto style = getWordStyleAt(i);
+      auto candidates = address ? addressBreaks(word) : Hyphenator::breakOffsets(word, /*includeFallback=*/wide);
+      const auto cps = candidates.empty() && !wide ? std::vector<CodepointInfo>{} : collectCodepoints(word);
+      std::erase_if(candidates, [&](const Hyphenator::BreakInfo& b) {
+        return b.byteOffset == 0 || b.byteOffset >= word.size() ||
+               (b.requiresInsertedHyphen && !splitLeavesEnough(cps, b.byteOffset));
+      });
+      if (wide) {
+        splitWideParts(candidates, cps, word.size(), available, [&](const size_t from, const size_t to) {
+          return renderer.getTextAdvanceX(wordFont, word.substr(from, to - from).c_str(), style,
+                                          blockStyle.characterSpacing);
+        });
+      }
+      const auto addBreak = [&](const size_t offset, const bool adds, const bool tears) {
         const std::string prefix = word.substr(0, offset);
-        const int wordFont = wordFontId(i, fontId);
-        const auto style = getWordStyleAt(i);
         const int prefixWidth =
             measureFocusWordWidth(renderer, wordFont, prefix, style, focusBoundaryBefore(wordFocusBoundary[i], offset),
                                   blockStyle.characterSpacing, wordSpacingPercent, adds);
@@ -1690,7 +1944,23 @@ std::vector<size_t> ParsedText::computeTotalFitBreaks(const GfxRenderer& rendere
                                                     blockStyle.characterSpacing, wordSpacingPercent);
         const uint32_t last = adds ? '-' : lastCodepoint(prefix);
         breaks.push_back({wordIndex, static_cast<uint16_t>(offset), x + prefixWidth, x + wordWidths[i] - restWidth,
-                          gaps, gaps, static_cast<int8_t>(rightHang(last, i)), 0, isHyphen(last), adds});
+                          gaps, gaps, static_cast<int8_t>(rightHang(last, i)), 0,
+                          isHyphen(last) && (adds || !splitAnywhere), adds, tears});
+      };
+      auto candidate = candidates.begin();
+      if (wide && splitAnywhere) {
+        for (const CodepointInfo& c : cps) {
+          bool plain = false;
+          if (candidate != candidates.end() && candidate->byteOffset == c.byteOffset) {
+            addBreak(c.byteOffset, candidate->requiresInsertedHyphen, false);
+            plain = !candidate->requiresInsertedHyphen;
+            ++candidate;
+          }
+          if (!plain && c.byteOffset > 0 && !utf8IsCombiningMark(c.value)) addBreak(c.byteOffset, false, true);
+        }
+      }
+      for (; candidate != candidates.end(); ++candidate) {
+        addBreak(candidate->byteOffset, candidate->requiresInsertedHyphen, false);
       }
     }
     x += wordWidths[i];
@@ -1698,10 +1968,22 @@ std::vector<size_t> ParsedText::computeTotalFitBreaks(const GfxRenderer& rendere
   breaks.push_back({static_cast<uint16_t>(words.size()), 0, x, x, gaps, gaps, 0, 0, false, false});
 
   const int space = scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent);
-  const auto give = justify ? totalfit::justified(static_cast<float>(space))
-                            : totalfit::raggedRight(static_cast<float>(renderer.getLineHeight(fontId, 1.0f)));
-  const auto chosen = totalfit::choose(breaks, pageWidth - resolveFirstLineIndent(true, renderer, fontId), pageWidth,
-                                       give, hyphensAbove);
+  const auto em = static_cast<float>(renderer.getLineHeight(fontId, 1.0f));
+  const auto give = justify  ? totalfit::justified(static_cast<float>(space))
+                    : center ? totalfit::centered(em)
+                             : totalfit::raggedRight(em);
+  totalfit::Column column{pageWidth - indent, pageWidth};
+  if (widthBelow > 0 && maxLines != SIZE_MAX) {
+    column.width = widthBelow;
+    column.capLines = static_cast<int>(maxLines);
+    column.capWidth = pageWidth;
+  }
+  const auto chosen = totalfit::choose(breaks, column, give, hyphensAbove);
+  // Three hyphens in a row are ruled out, so a word of many lines can need a break without one. Those in the text
+  // don't count then.
+  if (chosen.empty() && !splitAnywhere) {
+    return computeTotalFitBreaks(renderer, fontId, pageWidth, wordWidths, maxLines, true);
+  }
 
   std::vector<size_t> lineEnds;
   size_t inserted = 0;          // words added by the splits so far
@@ -1721,16 +2003,15 @@ std::vector<size_t> ParsedText::computeTotalFitBreaks(const GfxRenderer& rendere
         measureFocusWordWidth(renderer, wordFontId(at, fontId), word.substr(0, offset), getWordStyleAt(at),
                               focusBoundaryBefore(wordFocusBoundary[at], offset), blockStyle.characterSpacing,
                               wordSpacingPercent, lineBreak.addsHyphen);
-    if (splitWordAt(at, word, offset, lineBreak.addsHyphen, prefixWidth, renderer, fontId, wordWidths)) {
-      ++inserted;
-      splitWord = lineBreak.word;
-      splitOffset = lineBreak.offset;
-      lineEnds.push_back(at + 1);
-    } else {
-      // Out of memory: end this line at the nearest whole word instead.
-      const size_t lineStart = lineEnds.empty() ? 0 : lineEnds.back();
-      lineEnds.push_back(at > lineStart ? at : at + 1);
+    if (!splitWordAt(at, word, offset, lineBreak.addsHyphen, prefixWidth, renderer, fontId, wordWidths)) {
+      // Out of memory. The lines so far stand; what follows is broken again without splits from here.
+      plainBreaks = true;
+      break;
     }
+    ++inserted;
+    splitWord = lineBreak.word;
+    splitOffset = lineBreak.offset;
+    lineEnds.push_back(at + 1);
   }
   return lineEnds;
 }
@@ -1828,7 +2109,7 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   int spareSpace = effectivePageWidth - extraStartOffset - extraEndOffset - lineWordWidthSum - totalNaturalGaps;
 #if LAMPLIGHT
   int leftHang = 0;
-  if (evenLines) {
+  if (evenLines && effectiveAlignment != CssTextAlign::Center) {
     const uint32_t first = firstCodepoint(lineWords.front());
     leftHang =
         hangPixels(renderer, wordFontId(lastBreakAt, fontId), first, lineWordStyles.front(), hangPercentLeft(first));
@@ -1843,6 +2124,8 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
   size_t gapsSet = 0;
   const auto evenExtra = [&]() {
     if (effectiveAlignment != CssTextAlign::Justify || (isLastLine && spareSpace > 0)) return 0;
+    // Nothing better was possible, as before a long web address. A short line looks better than a torn one.
+    if (spareSpace > static_cast<int>(actualGapCount) * minWordGap * 5) return 0;
     const int before = spareSpace * static_cast<int>(gapsSet) / static_cast<int>(actualGapCount);
     ++gapsSet;
     return spareSpace * static_cast<int>(gapsSet) / static_cast<int>(actualGapCount) - before;

@@ -55,6 +55,22 @@ What press isn't sure about stays in the text. So read the notes of a few articl
 
 A picture that failed for a reason that may pass is tried again on the next run. If the report is lost, press reads from the EPUBs which number each article has.
 
+## The first page
+
+`opener.py` sets the title, the line under it and the authors for the reader's page of 424 x 689 pixels, and knows where each line lands on the glass. It fits at the reader's default text size and margins; with larger type the page runs over. A long title gets smaller, then the rule and the lamp make room. `check` adds up the page again from the EPUB and reports one that is too tall.
+
+## Headings, first letters and addresses
+
+A short line in bold between two paragraphs becomes a heading, unless the article also has long ones, such as the questions of an interview. The report notes each. The first paragraph gets a large first letter, but not if it is short or starts with a number.
+
+A link's address stands on the last pages. `press` ends its lines after a slash or before a dot, a hyphen and the like, because the reader would add hyphens that aren't in the address. With larger type than the default it still does.
+
+## Pictures
+
+Pictures become 8-bit gray JPEGs of at most 424 x 640 pixels. A photograph more than 1.6 times as wide as high goes on its side, on its own page. A drawing (much of it is one light shade) loses its empty margins, gets white paper and darker lines, and goes on its side from 1.2 times, because its letters are only 6 pixels high on the width of the page. A Datawrapper chart in a frame is replaced by the picture that Datawrapper keeps of it, or by a title and a QR code if there is none. Videos are always a title and a QR code.
+
+A table of up to three columns stays a table. A wider one becomes a picture on its side, with letters small enough for one page if they can still be read.
+
 ## Redrawing a chart
 
 A chart that is hard to read in four grays can be drawn again by hand. Article pictures are numbered in the order of the page, so the third picture of `/issue/some-article/` is `some-article-3`. Put three files in `.cache/press/redraws/`:

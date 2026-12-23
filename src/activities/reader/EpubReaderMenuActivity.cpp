@@ -11,6 +11,7 @@
 #include "ReaderUtils.h"
 #include "SettingLabels.h"
 #include "components/UITheme.h"
+#include "lamplight/LampNight.h"
 #include "util/PluginEvents.h"
 #include "util/SlideSwitch.h"
 
@@ -79,7 +80,7 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
     items.push_back({MenuAction::VIEW_CLIPPINGS, StrId::STR_VIEW_CLIPPINGS});
   }
   if (!slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) {
-    items.push_back({MenuAction::NIGHT_MODE, StrId::STR_NIGHT_MODE});
+    items.push_back({MenuAction::NIGHT_MODE, invertedPageName()});
   }
   if (Frontlight.present() && !slideSwitchOwnsLight()) {
     items.push_back({MenuAction::FRONTLIGHT, StrId::STR_FRONTLIGHT});
@@ -163,8 +164,12 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
   }
 
   if (selectedAction == MenuAction::NIGHT_MODE) {
+#if LAMPLIGHT
+    LAMP_NIGHT.toggleWhiteOnBlack();
+#else
     SETTINGS.screenInverted = SETTINGS.screenInverted == 0 ? 1 : 0;
     SETTINGS.saveToFile();
+#endif
     requestUpdate();
     return;
   }
@@ -234,7 +239,11 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
     } else if (action == MenuAction::AUTO_PAGE_TURN) {
       menuRowItems[i].value = pageTurnLabels[selectedPageTurnOption];
     } else if (action == MenuAction::NIGHT_MODE) {
+#if LAMPLIGHT
+      GUI.setCheckboxRow(menuRowItems[i], LAMP_NIGHT.whiteOnBlack());
+#else
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.screenInverted);
+#endif
     } else if (action == MenuAction::BLUETOOTH) {
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.ble.enabled);
     } else if (action == MenuAction::FRONTLIGHT) {

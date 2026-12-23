@@ -64,6 +64,9 @@
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampNight.h"
+#include "lamplight/PageFrame.h"
 #include "sync/SyncEngine.h"
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
@@ -251,6 +254,9 @@ EpubReaderActivity::~EpubReaderActivity() {
   // A radio still stopped for this book's build may start again in the next one.
   if (radioReleasedForBuild.load()) bleturner::afterPaint();
 
+#if LAMPLIGHT
+  forgetOldLinks();
+#endif
   if (footnoteDepth > 0 && epub) saveLinkStack();
 
   section.reset();
@@ -302,9 +308,12 @@ bool EpubReaderActivity::loadBook() {
 #endif
 
   ImageBlock::clearRenderFailures();
-  ImageBlock::setExtractor(epub.get(), [](void* ctx, const char* src, const char* dest) {
-    return static_cast<Epub*>(ctx)->extractItemToFile(src, dest);
-  });
+  ImageBlock::setExtractor(
+      epub.get(),
+      [](void* ctx, const char* src, const char* dest) {
+        return static_cast<Epub*>(ctx)->extractItemToFile(src, dest);
+      },
+      epub->getCachePath());
 
   epub->setupCacheDir();
 
@@ -337,6 +346,9 @@ bool EpubReaderActivity::loadBook() {
   // who paged back into spine 0 stays there.
   if (!progressLoaded && currentSpineIndex == 0) {
     int textSpineIndex = epub->getSpineIndexForTextReference();
+#if LAMPLIGHT
+    if (lamplight::layoutOn && textSpineIndex == 0) textSpineIndex = LampFolio::firstPageOf(*epub);
+#endif
     if (textSpineIndex != 0) {
       currentSpineIndex = textSpineIndex;
       cachedVisibleTextOffset.reset();
@@ -348,10 +360,16 @@ bool EpubReaderActivity::loadBook() {
   if (isAtEndOfBook()) onReturnFromEndOfBook();
 
   loadLinkStack();
+#if LAMPLIGHT
+  linkTarget = {currentSpineIndex, -1};
+#endif
   loadCachedBookmarks();
   if (!CLIPPINGS.loadForBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), "epub")) {
     LOG_ERR("CLIP", "Failed to load clippings for %s", epub->getPath().c_str());
   }
+#if LAMPLIGHT
+  if (lamplight::layoutOn) folio.open(bookPath, *epub);
+#endif
   return true;
 }
 
@@ -379,6 +397,14 @@ void EpubReaderActivity::openReaderMenu() {
     focusedTool = 0;
     panelHoldJumped = false;
     panelCursorShown = !mappedInput.hasTouch();
+#if LAMPLIGHT
+    if (lamplight::enabled()) {
+      if (!prepareSheet(Overlay::Toolbar)) overlay = Overlay::None;
+      discardOverlayPage();
+      requestUpdate();
+      return;
+    }
+#endif
     if (!toolbarUi) toolbarUi = std::make_unique<ReaderToolbarUi>(renderer);
     toolbarUi->begin();
     discardOverlayPage();
@@ -579,6 +605,12 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   pendingLookupSelection = {};
   if (!section || !epub || section->currentPage < 0 || section->currentPage >= section->pageCount) return;
 
+#if LAMPLIGHT
+  const bool fromHold = initialX >= 0 && lamplight::enabled();
+#else
+  constexpr bool fromHold = false;
+#endif
+
   const int pageNumber = section->currentPage;
   const uint16_t pageCount = section->pageCount;
   const uint16_t spineIndex = static_cast<uint16_t>(currentSpineIndex);
@@ -588,7 +620,17 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
        ++pageOffset) {
     auto page = section->loadPage(pageNumber + pageOffset);
     if (!page) break;
-    if (pageOffset == 0 && initialX >= 0 && CLIPPINGS.hasClippings()) {
+#if LAMPLIGHT
+    if (pageOffset == 0 && fromHold) {
+      const PageFrame frame = PageFrame::of(renderer);
+      if (!ClipSelectionActivity::onText(renderer, *page, SETTINGS.getReaderFontId(), initialX - frame.left,
+                                         initialY - frame.top)) {
+        mappedInput.suppressTouchContact();  // or the page turns when the finger leaves
+        return;
+      }
+    }
+#endif
+    if (pageOffset == 0 && initialX >= 0 && !fromHold && CLIPPINGS.hasClippings()) {
       RenderLock lock;
       const int clippingIndex = clippingAtPoint(*page, initialX, initialY);
       if (clippingIndex >= 0) {
@@ -618,10 +660,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   const uint32_t layoutSignature =
       readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
 
-  int marginTop, marginRight, marginBottom, marginLeft;
-  renderer.getOrientedViewableTRBL(&marginTop, &marginRight, &marginBottom, &marginLeft);
-  marginTop += SETTINGS.screenMargin;
-  marginLeft += SETTINGS.screenMargin;
+  const PageFrame frame = PageFrame::of(renderer);
 
   std::string chapterTitle;
   const int tocIndex = epub->getTocIndexForSpineIndex(currentSpineIndex);
@@ -629,9 +668,18 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
   std::string bookTitle = epub->getTitle();
   std::string author = epub->getAuthor();
 
-  auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), marginLeft,
-                                                           marginTop, initialX, initialY, mode);
+  auto activity = makeUniqueNoThrow<ClipSelectionActivity>(renderer, mappedInput, std::move(pages), frame.left,
+                                                           frame.top, initialX, initialY, mode);
   if (activity && restoreSelection.valid) activity->setInitialSelection(restoreSelection);
+#if LAMPLIGHT
+  if (activity && fromHold) {
+    activity->goOnFromHold([this, pageNumber](const Page& page, const int pageOffset, const bool withFolio) {
+      const PageFrame frame = PageFrame::of(renderer);
+      drawClippingHighlights(page, SETTINGS.getReaderFontId(), frame.top, frame.left, pageNumber + pageOffset);
+      if (withFolio) renderStatusBar();
+    });
+  }
+#endif
   if (!activity) {
     LOG_ERR("CLIP", "Failed to allocate clipping selection activity");
     requestUpdate();
@@ -658,6 +706,15 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       requestUpdate();
       return;
     }
+#if LAMPLIGHT
+    if (clipping.action == ClippingResult::Action::Lookup && lamplight::enabled() && !hasDictionary()) {
+      clippingMessage = StrId::STR_LAMP_NO_DICTIONARY;
+      clippingMessageTime = millis();
+      showClippingMessage = true;
+      requestUpdate();
+      return;
+    }
+#endif
     if (clipping.action == ClippingResult::Action::Lookup) {
       auto page = section ? section->loadPage(section->currentPage) : nullptr;
       if (!page) {
@@ -665,8 +722,7 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         requestUpdate();
         return;
       }
-      int top, right, bottom, left;
-      renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+      const PageFrame frame = PageFrame::of(renderer);
       std::string chapter = chapterTitle;
       if (section && currentSpineIndex == spineIndex) {
         // TOC anchors are indexed by rendered page, not by the selected word's offset.
@@ -691,9 +747,8 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
         vocabulary.series = vocabularyMetadata->series;
         vocabulary.seriesIndex = vocabularyMetadata->seriesIndex;
       }
-      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(
-          renderer, mappedInput, std::move(page), left + SETTINGS.screenMargin, top + SETTINGS.screenMargin,
-          clipping.text, std::move(vocabulary));
+      auto lookup = makeUniqueNoThrow<DictionaryWordSelectActivity>(renderer, mappedInput, std::move(page), frame.left,
+                                                                    frame.top, clipping.text, std::move(vocabulary));
       if (!lookup) {
         LOG_ERR("CLIP", "OOM: dictionary lookup activity");
         requestUpdate();
@@ -708,6 +763,12 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
       });
       return;
     }
+#if LAMPLIGHT
+    if (lamplight::enabled() && isKept(spineIndex, clipping.startOffset, clipping.endOffset)) {
+      requestUpdate();
+      return;
+    }
+#endif
     const uint16_t paragraphIndex =
         section ? section->getParagraphIndexForPage(startPage).value_or(UINT16_MAX) : UINT16_MAX;
     const auto addResult = CLIPPINGS.addClipping(
@@ -722,6 +783,15 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
                       : addResult == ClippingStore::AddResult::Added      ? StrId::STR_CLIPPING_EXPORT_FAILED
                                                                           : StrId::STR_CLIPPING_FAILED;
     showClippingMessage = true;
+#if LAMPLIGHT
+    if (lamplight::enabled()) {
+      // The mark on the page says that it is kept.
+      showClippingMessage = !exported;
+      clippingMessage = addResult == ClippingStore::AddResult::LimitReached ? StrId::STR_LAMP_KEPT_TOO_MANY
+                        : addResult == ClippingStore::AddResult::Added      ? StrId::STR_LAMP_NOT_COPIED
+                                                                            : StrId::STR_LAMP_NOT_KEPT;
+    }
+#endif
     clippingMessageTime = millis();
     if (PRERENDER_BUILT) {
       RenderLock lock;
@@ -730,6 +800,20 @@ void EpubReaderActivity::startClipSelection(const int initialX, const int initia
     requestUpdate();
   });
 }
+
+#if LAMPLIGHT
+// Whether these words are already in a passage.
+bool EpubReaderActivity::isKept(const uint16_t spineIndex, const uint32_t startOffset, const uint32_t endOffset) {
+  if (startOffset == UINT32_MAX || endOffset == UINT32_MAX) return false;
+  for (size_t i = 0; i < CLIPPINGS.clippingCount(); ++i) {
+    const Clipping& kept = *CLIPPINGS.clippingAt(i);
+    if (kept.spineIndex == spineIndex && kept.startOffset <= startOffset && kept.endOffset != UINT32_MAX &&
+        kept.endOffset >= endOffset)
+      return true;
+  }
+  return false;
+}
+#endif
 
 void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   if (!section || currentPageFootnotes.empty()) return;
@@ -741,13 +825,9 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
   auto page = section->loadPage(section->currentPage);
   if (!page) return;
 
-  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
-  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
-                                   &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
-  orientedMarginLeft += SETTINGS.screenMargin;
+  const PageFrame frame = PageFrame::of(renderer);
   auto selector = makeUniqueNoThrow<EpubReaderFootnoteSelectActivity>(renderer, mappedInput, std::move(page),
-                                                                      orientedMarginLeft, orientedMarginTop);
+                                                                      frame.left, frame.top);
   if (!selector) {
     LOG_ERR("ERA", "OOM: EpubReaderFootnoteSelectActivity");
     return;
@@ -768,6 +848,12 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
 }
 
 void EpubReaderActivity::openClippings() {
+#if LAMPLIGHT
+  if (lamplight::enabled()) {
+    openPassages();
+    return;
+  }
+#endif
   if (!CLIPPINGS.hasClippings()) {
     requestUpdate();
     return;
@@ -905,7 +991,12 @@ void EpubReaderActivity::loop() {
 
   int selectionX = 0;
   int selectionY = 0;
-  if (!atEndOfBook && SETTINGS.touchReaderControls && mappedInput.wasScreenLongPress(selectionX, selectionY)) {
+  if (!atEndOfBook && SETTINGS.touchReaderControls &&
+#if LAMPLIGHT
+      mappedInput.wasScreenLongPress(selectionX, selectionY, /*keepContact=*/lamplight::enabled())) {
+#else
+      mappedInput.wasScreenLongPress(selectionX, selectionY)) {
+#endif
     automaticPageTurnActive = false;
     pendingManualTurn = 0;
     startClipSelection(selectionX, selectionY);
@@ -1052,6 +1143,14 @@ void EpubReaderActivity::loop() {
       }
     }
   }
+
+#if LAMPLIGHT
+  if (wayBackTapped()) {
+    restoreSavedPosition();
+    haptic_feedback::touchAction();
+    return;
+  }
+#endif
 
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
   if (confirmReleased || touchMenu) {
@@ -1413,7 +1512,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
           uint16_t backupSpine = currentSpineIndex;
           uint16_t backupPage = section->currentPage;
           uint16_t backupPageCount = section->pageCount;
-          if (onLastPageOfBook()) backupSpine = epub->getSpineItemsCount();
+          if (savesBookEnd()) backupSpine = epub->getSpineItemsCount();
           section.reset();
           epub->clearCache();
           epub->setupCacheDir();
@@ -1525,6 +1624,9 @@ bool EpubReaderActivity::launchKOReaderSync() {
       localKoPos = ProgressMapper::toSavedProgress(epub, localPos);
     }
     // The destructor can no longer save the back-stack once epub is gone.
+#if LAMPLIGHT
+    forgetOldLinks();
+#endif
     if (footnoteDepth > 0) saveLinkStack();
     rememberBookOnceRendered();
 #if CROSSPOINT_VECTOR_FONTS
@@ -1809,17 +1911,21 @@ void EpubReaderActivity::renderBook() {
     return;
   }
 
-  int orientedMarginTop, orientedMarginRight, orientedMarginBottom, orientedMarginLeft;
-  renderer.getOrientedViewableTRBL(&orientedMarginTop, &orientedMarginRight, &orientedMarginBottom,
-                                   &orientedMarginLeft);
-  orientedMarginTop += SETTINGS.screenMargin;
-  orientedMarginLeft += SETTINGS.screenMargin;
-  orientedMarginRight += SETTINGS.screenMargin;
+#if LAMPLIGHT
+  sdFontSystem.fitPage(renderer);
+#endif
+  const PageFrame frame = PageFrame::of(renderer);
+  const int orientedMarginTop = frame.top;
+  const int orientedMarginRight = frame.right;
+  int orientedMarginBottom = frame.bottom;
+  const int orientedMarginLeft = frame.left;
 
   const uint8_t statusBarHeight = UITheme::getReaderStatusBarHeight();
 
-  if (automaticPageTurnActive &&
-      (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
+  if (frame.holdsFolio) {
+    // The bottom margin is complete.
+  } else if (automaticPageTurnActive &&
+             (statusBarHeight == 0 || statusBarHeight == UITheme::getInstance().getProgressBarHeight())) {
     orientedMarginBottom +=
         SETTINGS.screenMargin + statusBarHeight + UITheme::getInstance().getMetrics().statusBarVerticalMargin;
   } else {
@@ -1836,6 +1942,29 @@ void EpubReaderActivity::renderBook() {
   buildViewportHeight = viewportHeight;
 
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
+
+#if LAMPLIGHT
+  const bool newFont = section && sectionFontId != renderSpec.fontId;
+  if (newFont) {
+    // White on black is larger, or the font of this ink could not load and another stands in: lay the
+    // chapter out for it, and return to the same text. If the page was not turned since the last time,
+    // that is the text from before it, so that going there and back does not move the place.
+    const bool turned =
+        relaid.fontId != sectionFontId || relaid.spine != currentSpineIndex || relaid.page != section->currentPage;
+    if (turned) {
+      rememberCurrentContentOffset();
+      relaid.offset = cachedVisibleTextOffset;
+    }
+    if (!pendingPageJump && !pendingOffsetJump && !pendingPercentJump && pendingAnchor.empty()) {
+      pendingOffsetJump = relaid.offset;
+    }
+    cachedSpineIndex = currentSpineIndex;
+    cachedChapterTotalPageCount = section->pageCount;
+    nextPageNumber = section->currentPage;
+    section.reset();
+  }
+  sectionFontId = renderSpec.fontId;
+#endif
 
   if (!section) {
     idlePrewarmOffset = 0;
@@ -2050,6 +2179,9 @@ void EpubReaderActivity::renderBook() {
   }
 
   applyDeferredReposition();
+#if LAMPLIGHT
+  if (newFont) relaid = {renderSpec.fontId, currentSpineIndex, section->currentPage, relaid.offset};
+#endif
 
   renderer.clearScreen();
 
@@ -2075,6 +2207,14 @@ void EpubReaderActivity::renderBook() {
   }
 
   updateBookmarkFlag();
+#if LAMPLIGHT
+  if (frame.holdsFolio) {
+    folio.turnTo(*epub, *section, currentSpineIndex);
+    if (linkTarget.pageNumber < 0 && linkTarget.spineIndex == currentSpineIndex) {
+      linkTarget.pageNumber = section->currentPage;
+    }
+  }
+#endif
 
   {
     auto p = section->loadPage(section->currentPage);
@@ -2115,7 +2255,7 @@ void EpubReaderActivity::renderBook() {
 
   const int estimatedTotalPages = section->estimatedTotalPages();
   if (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
-      estimatedTotalPages != lastSavedPageCount || onLastPageOfBook() != lastSavedAtEnd) {
+      estimatedTotalPages != lastSavedPageCount || savesBookEnd() != lastSavedAtEnd) {
     if (saveProgress(currentSpineIndex, section->currentPage, estimatedTotalPages)) {
       lastSavedSpineIndex = currentSpineIndex;
       lastSavedPage = section->currentPage;
@@ -2130,12 +2270,18 @@ void EpubReaderActivity::renderBook() {
     ScreenshotUtil::takeScreenshot(renderer);
   }
 
+  const auto say = [this](const char* message) {
+#if LAMPLIGHT
+    if (lamplight::enabled()) return sayOverPage(message);
+#endif
+    GUI.drawPopup(renderer, message);
+  };
   if (showBookmarkMessage) {
-    GUI.drawPopup(renderer, bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
+    say(bookmarkRemoved ? tr(STR_BOOKMARK_REMOVED) : tr(STR_BOOKMARK_ADDED));
   }
 
   if (showDictionaryMessage) {
-    GUI.drawPopup(renderer, tr(STR_DICT_NO_DICT_SET));
+    say(tr(STR_DICT_NO_DICT_SET));
   }
 
   // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
@@ -2144,11 +2290,11 @@ void EpubReaderActivity::renderBook() {
     fontDamagedMessageTime = millis();
   }
   if (showFontDamagedMessage) {
-    GUI.drawPopup(renderer, tr(STR_FONT_DAMAGED));
+    say(tr(STR_FONT_DAMAGED));
   }
 
   if (showClippingMessage) {
-    GUI.drawPopup(renderer, I18N.get(clippingMessage));
+    say(I18N.get(clippingMessage));
   }
 
   pageBufferStale = false;  // the page is back in the framebuffer
@@ -2161,7 +2307,11 @@ void EpubReaderActivity::renderBook() {
     ++overlayPaintsAfterRender;
     renderOverlay();
     // An open option picker rides on top of the freshly drawn panel.
+#if LAMPLIGHT
+    if (overlayPopup.isActive() && !sheet) overlayPopup.render(renderer);
+#else
     if (overlayPopup.isActive()) overlayPopup.render(renderer);
+#endif
     // FAST, same as openOverlay: HALF's inverting pass flashes the sheet
     // (white, in night mode) on every repaint under an open panel. Any AA
     // residue a FAST differential leaves under the chrome has not shown in
@@ -2223,7 +2373,7 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   // The book's confirmed last page saves the end-of-book position, which Home shows as 100%.
   const bool atEnd =
       spineIndex >= epub->getSpineItemsCount() ||
-      (spineIndex == currentSpineIndex && section && currentPage == section->currentPage && onLastPageOfBook());
+      (spineIndex == currentSpineIndex && section && currentPage == section->currentPage && savesBookEnd());
   if (atEnd) {
     const bool saved = EpubReaderUtils::saveProgress(*epub, epub->getSpineItemsCount(), 0, 0, std::nullopt);
     if (saved) lastSavedAtEnd = true;
@@ -2254,6 +2404,14 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
   ImageBlock::clearRenderFailures();
+#if LAMPLIGHT
+  const bool samePage = shownSpine == currentSpineIndex && shownPage == section->currentPage;
+  shownSpine = currentSpineIndex;
+  shownPage = section->currentPage;
+  const ReaderUtils::InkRedrawScope inkRedraw(
+      std::exchange(inkRedrawPending, false) && samePage && overlay == Overlay::None && !forcedRefreshPending,
+      pagesUntilFullRefresh);
+#endif
 
   struct PxcSlotGuard {
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
@@ -2265,7 +2423,10 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const int turnDirection = std::exchange(pendingTurnDirection, 0);
   if (turnDirection == 0) pagePrerender.valid = false;
   const bool prerenderHit =
-      PRERENDER_BUILT && pagePrerender.valid && section && SETTINGS.textAntiAliasing &&
+      PRERENDER_BUILT && pagePrerender.valid && section && ReaderUtils::grayText() &&
+#if LAMPLIGHT
+      pagePrerender.nightInk == LAMP_FONTS.nightInk() &&
+#endif
       pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
@@ -2283,7 +2444,16 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   // Black & White images: the page turns as plain B/W, images dither in the
   // B/W pass and text keeps its usual anti-aliasing.
+#if LAMPLIGHT
+  // Under the sheet, the page has no grays and no refresh of its own: renderBook() shows both together.
+  const bool underSheet = sheet && overlay != Overlay::None;
+  // White on black has no gray pass, so the dark half of a picture would stay black.
+  const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW && !underSheet &&
+                              !(lamplight::layoutOn && display.isInverted());
+#else
+  constexpr bool underSheet = false;
   const bool imageGrayscale = SETTINGS.imageRendering != CrossPointSettings::IMAGES_DISPLAY_BW;
+#endif
   struct DitherScope {
     GfxRenderer& renderer;
     ~DitherScope() { renderer.setDitherImagesInBw(false); }
@@ -2300,7 +2470,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool manualRefreshPending = forcedRefreshPending;
   forcedRefreshPending = false;
   const bool cleanImageBasePending = manualRefreshPending || pagesUntilFullRefresh <= 1;
-  const bool needsTextGrayscale = SETTINGS.textAntiAliasing;
+  const bool needsTextGrayscale = ReaderUtils::grayText();
   const bool needsAnyGrayscale = needsTextGrayscale || pageHasImages;
   const bool absoluteImageGrayscale =
       pageHasImages && !gpio.deviceIsX3() &&
@@ -2346,6 +2516,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop);
   }
   renderStatusBar();
+  if (underSheet) return;
   const auto tBwRender = millis();
 
   if (absoluteImageGrayscale) {
@@ -2373,7 +2544,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       // preconditioning waveform runs before the gray planes are written.
       renderer.displayBuffer(HalDisplay::HALF_REFRESH);
       renderer.preconditionGrayscale();
-      pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
+      pagesUntilFullRefresh = ReaderUtils::pagesPerCleaning();
     } else if (overlapRefresh) {
       ReaderUtils::displayWithRefreshCycle(renderer, pagesUntilFullRefresh, /*async=*/true);
     } else {
@@ -2679,6 +2850,9 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
 
   pre.page = target;
   pre.pageCount = section->pageCount;
+#if LAMPLIGHT
+  pre.nightInk = LAMP_FONTS.nightInk();
+#endif
   pre.valid = true;
   // The adjacent page's glyphs are now cached, so the idle prewarm starts one
   // page further on in the same direction.
@@ -2689,9 +2863,30 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
   LOG_DBG("ERS", "Prerendered page %d in %lums", target, millis() - t0);
 }
 
+namespace {
+// What the page turner over Bluetooth has to say, in the place of the title.
+std::string linkNoteText(const bleturner::LinkNote note) {
+  switch (note) {
+    case bleturner::LinkNote::None:
+      return "";
+    case bleturner::LinkNote::Connected: {
+      const auto peer = bleturner::linked();
+      char connected[64];
+      snprintf(connected, sizeof(connected), tr(STR_BT_CONNECTED_TO), peer.name[0] != '\0' ? peer.name : peer.addr);
+      return connected;
+    }
+    case bleturner::LinkNote::LowMemory:
+      return tr(STR_BT_LOW_MEMORY);
+    case bleturner::LinkNote::Connecting:
+      return tr(STR_BT_CONNECTING);
+    default:
+      return tr(STR_BT_FAILED);
+  }
+}
+}  // namespace
+
 int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int y) const {
-  int top, right, bottom, left;
-  renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
+  const PageFrame frame = PageFrame::of(renderer);
   const int fontId = SETTINGS.getReaderFontId();
   const uint32_t signature =
       readerRenderSpecSignature(SETTINGS.readerRenderSpec(buildViewportWidth, buildViewportHeight));
@@ -2709,8 +2904,7 @@ int EpubReaderActivity::clippingAtPoint(const Page& page, const int x, const int
                                                  style, block->getBlockStyle().characterSpacing);
       if (width <= 0) continue;
       const uint16_t index = wordIndex++;
-      const Rect rect =
-          clippingWordRect(renderer, fontId, line, i, top + SETTINGS.screenMargin, left + SETTINGS.screenMargin, width);
+      const Rect rect = clippingWordRect(renderer, fontId, line, i, frame.top, frame.left, width);
       if (x < rect.x || x >= rect.x + rect.width || y < rect.y || y >= rect.y + rect.height) continue;
       const auto range = block->wordSourceRange(i);
       for (size_t j = 0; j < CLIPPINGS.clippingCount(); ++j) {
@@ -2751,7 +2945,24 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
     return false;
   };
 
+#if LAMPLIGHT
+  int barBottom = -1000;  // of the line above, if it is marked
+#endif
   const auto fillHighlight = [&](const int x, const int y, const int width, const int height) {
+#if LAMPLIGHT
+    if (lamplight::layoutOn) {
+      // A bar in the margin, whole from line to line, and by day quiet dots behind the words.
+      constexpr int BAR_FROM_TEXT = 14;
+      const int from = y - barBottom < height ? std::min(y, barBottom) : y;
+      renderer.fillRect(orientedMarginLeft - BAR_FROM_TEXT, from, 3, y + height - from);
+      barBottom = y + height;
+      if (LAMP_FONTS.nightInk()) return;
+      for (int py = y + (3 - y % 3) % 3; py < y + height; py += 3) {
+        for (int px = x + (4 - x % 4) % 4; px < x + width; px += 4) renderer.drawPixel(px, py);
+      }
+      return;
+    }
+#endif
     if (BoardConfig::isEegoA4() && renderer.getRenderMode() != GfxRenderer::BW) {
       // Gray planes start at zero and use set bits for ink, opposite to B/W.
       // MSB plane only: light gray.
@@ -2814,6 +3025,14 @@ bool EpubReaderActivity::drawClippingHighlights(const Page& page, const int font
 }
 
 void EpubReaderActivity::renderStatusBar() const {
+#if LAMPLIGHT
+  if (const PageFrame frame = PageFrame::of(renderer); frame.holdsFolio) {
+    std::string notice = linkNoteText(linkNoteTitle.draw(true, bleturner::linkNote()));
+    if (notice.empty() && offersWayBack()) notice = tr(STR_LAMP_BACK_TO_PAGE);
+    folio.draw(renderer, frame, notice, currentPageBookmarked);
+    return;
+  }
+#endif
   const int currentPage = section ? section->currentPage + 1 : 1;
   const float pageCount = section ? section->estimatedTotalPages() : 1;
   const float sectionChapterProg = (pageCount > 0) ? (static_cast<float>(currentPage) / pageCount) : 0;
@@ -2826,15 +3045,8 @@ void EpubReaderActivity::renderStatusBar() const {
   const auto sb = SETTINGS.statusBarSpec();
 
   const auto note = linkNoteTitle.draw(sb.showsTitle(), bleturner::linkNote());
-  if (note == bleturner::LinkNote::Connected) {
-    const auto peer = bleturner::linked();
-    char connected[64];
-    snprintf(connected, sizeof(connected), tr(STR_BT_CONNECTED_TO), peer.name[0] != '\0' ? peer.name : peer.addr);
-    title = connected;
-  } else if (note == bleturner::LinkNote::LowMemory) {
-    title = tr(STR_BT_LOW_MEMORY);
-  } else if (note != bleturner::LinkNote::None) {
-    title = note == bleturner::LinkNote::Connecting ? tr(STR_BT_CONNECTING) : tr(STR_BT_FAILED);
+  if (note != bleturner::LinkNote::None) {
+    title = linkNoteText(note);
   } else if (automaticPageTurnActive) {
     title = tr(STR_AUTO_TURN_ENABLED) + std::to_string(60 * 1000 / pageTurnDuration);
     const uint8_t statusBarHeight = UITheme::getInstance().getStatusBarHeight();
@@ -2868,6 +3080,9 @@ constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames));
 }  // namespace
 
 bool EpubReaderActivity::usesToolbarMenu() const {
+#if LAMPLIGHT
+  if (lamplight::enabled()) return true;
+#endif
   // Both board classes drive the same chrome: touch through the FreeInkUI tap
   // targets, buttons through the focused-tool pill and the panel cursor.
   return SETTINGS.readerMenuStyle == CrossPointSettings::READER_MENU_TOOLBAR;
@@ -2965,6 +3180,12 @@ void EpubReaderActivity::discardOverlayPage() {
 // the chrome answers taps and buttons the moment it is visible instead of only
 // after a blocking displayBuffer() returns. Caller must hold the RenderLock.
 void EpubReaderActivity::pushOverlayRefresh() {
+#if LAMPLIGHT
+  // The sheet goes away with a page turn's refresh, so it may come with one too. After a page
+  // with grays any other refresh is a slow cleaning one.
+  std::optional<ReaderUtils::ReaderRefreshScope> asPageTurn;
+  if (sheet) asPageTurn.emplace();
+#endif
   if (renderer.supportsAsyncRefresh()) {
     renderer.displayBufferAsync(HalDisplay::FAST_REFRESH);
     overlayRefreshPending = true;
@@ -2988,6 +3209,12 @@ void EpubReaderActivity::openOverlay(Overlay target) {
   mappedInput.resetHomeButtonInput();
   const Overlay previous = overlay;
   const uint32_t paintsBefore = overlayPaintsAfterRender.load();
+#if LAMPLIGHT
+  if (lamplight::enabled()) {
+    if (prepareSheet(target)) paintOverlay(previous, target, paintsBefore);
+    return;
+  }
+#endif
   if (!toolbarUi) toolbarUi = std::make_unique<ReaderToolbarUi>(renderer);
   if (previous == Overlay::None) toolbarUi->begin();
   // Buttons show a cursor from the start; touch boards only once a button moves it.
@@ -3017,6 +3244,10 @@ void EpubReaderActivity::openOverlay(Overlay target) {
       break;
   }
   panelHoldJumped = false;
+  paintOverlay(previous, target, paintsBefore);
+}
+
+void EpubReaderActivity::paintOverlay(const Overlay previous, const Overlay target, const uint32_t paintsBefore) {
   // Publish the overlay only now that its state is set up: the render task
   // paints it as soon as it sees it open, and the early return below trusts
   // that paint.
@@ -3072,6 +3303,12 @@ void EpubReaderActivity::closeOverlayToPage() {
   overlay = Overlay::None;
   overlayPopup.dismiss();  // an option picker cannot outlive its panel
   toolbarUi.reset();       // ~1 KB of interaction table + props, only needed while open
+#if LAMPLIGHT
+  {
+    RenderLock lock;
+    sheet.reset();
+  }
+#endif
   if (BoardConfig::isEegoA4()) pagesUntilFullRefresh = 1;
   if (!xteinkClassPanel() && overlayPageStored) {
     RenderLock lock;  // the render task shares the framebuffer
@@ -3088,6 +3325,12 @@ void EpubReaderActivity::closeOverlayToPage() {
 }
 
 void EpubReaderActivity::renderOverlay() {
+#if LAMPLIGHT
+  if (sheet) {
+    renderSheet();
+    return;
+  }
+#endif
   if (!epub || !section || !toolbarUi) return;
 
   ReaderToolbarUi::Model model;
@@ -3146,7 +3389,11 @@ void EpubReaderActivity::renderOverlay() {
       const auto* self = static_cast<EpubReaderActivity*>(ctx);
       using MA = EpubReaderMenuActivity::MenuAction;
       const auto action = self->moreItems[i].action;
+#if LAMPLIGHT
+      if (action == MA::NIGHT_MODE) GUI.setCheckboxRow(item, LAMP_NIGHT.whiteOnBlack());
+#else
       if (action == MA::NIGHT_MODE) GUI.setCheckboxRow(item, SETTINGS.screenInverted);
+#endif
       if (action == MA::BLUETOOTH) GUI.setCheckboxRow(item, SETTINGS.ble.enabled);
       if (action == MA::FRONTLIGHT) GUI.setCheckboxRow(item, Frontlight.isOn());
     };
@@ -3156,6 +3403,12 @@ void EpubReaderActivity::renderOverlay() {
 }
 
 void EpubReaderActivity::handleOverlayInput() {
+#if LAMPLIGHT
+  if (sheet) {
+    handleSheetInput();
+    return;
+  }
+#endif
   if (!toolbarUi) return;
 
   // A modal option picker over the panel owns all input while open.
@@ -3443,6 +3696,13 @@ void EpubReaderActivity::handleOverlayInput() {
 // The dialog draws over the current framebuffer without clearing; erasing it
 // on dismissal is the popup gate's restore in handleOverlayInput().
 void EpubReaderActivity::paintOverlayPopup() {
+#if LAMPLIGHT
+  if (sheet) {  // it shows the choices as its rows
+    prepareSheet(Overlay::Text);
+    repaintSheet();
+    return;
+  }
+#endif
   RenderLock lock;
   settleOverlayRefresh();
   overlayPopup.render(renderer);
@@ -3545,8 +3805,12 @@ void EpubReaderActivity::activateMoreRow(int row) {
       }
       return;
     case MA::NIGHT_MODE:
+#if LAMPLIGHT
+      LAMP_NIGHT.toggleWhiteOnBlack();
+#else
       SETTINGS.screenInverted = SETTINGS.screenInverted == 0 ? 1 : 0;
       SETTINGS.saveToFile();
+#endif
       discardOverlayPage();
       requestUpdate();
       return;
@@ -3612,6 +3876,9 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
   }
 
   if (savePosition) {
+#if LAMPLIGHT
+    forgetOldLinks();
+#endif
     // Full: drop the oldest entry so Back always returns from the newest jump.
     if (footnoteDepth == MAX_FOOTNOTE_DEPTH) {
       std::copy(savedPositions + 1, savedPositions + MAX_FOOTNOTE_DEPTH, savedPositions);
@@ -3628,6 +3895,9 @@ void EpubReaderActivity::navigateToHref(const std::string& hrefStr, const bool s
   {
     RenderLock lock;
     clearDeferredReposition();
+#if LAMPLIGHT
+    linkTarget = {targetSpineIndex, -1};
+#endif
     pendingAnchor = std::move(anchor);
     currentSpineIndex = targetSpineIndex;
     nextPageNumber = 0;
@@ -3694,6 +3964,9 @@ void EpubReaderActivity::restoreSavedPosition() {
     clearDeferredReposition();
     currentSpineIndex = pos.spineIndex;
     nextPageNumber = pos.pageNumber;
+#if LAMPLIGHT
+    linkTarget = pos;
+#endif
     section.reset();
   }
   requestUpdate();
@@ -3824,6 +4097,14 @@ bool EpubReaderActivity::onLastPageOfBook() const {
   if (!epub || !section || section->isBuilding() || section->isPartial()) return false;
   const int total = section->estimatedTotalPages();
   return currentSpineIndex == epub->getSpineItemsCount() - 1 && total > 0 && section->currentPage >= total - 1;
+}
+
+bool EpubReaderActivity::savesBookEnd() const {
+#if LAMPLIGHT
+  // A piece is finished when its last page is turned, not when it is shown.
+  if (lamplight::layoutOn) return false;
+#endif
+  return onLastPageOfBook();
 }
 
 int EpubReaderActivity::pageEndPercent() const {

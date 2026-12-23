@@ -15,6 +15,7 @@ from .words import join
 
 AGENT = "lamplight-press (personal reading copy)"
 PAUSE = 2.0
+LOST = (30.0, 120.0)  # How long to wait after a connection that broke off without an answer, before asking again.
 REFUSED = {401, 403, 429, 451, 503}
 GONE = {404, 410}
 
@@ -98,6 +99,7 @@ class Fetcher:
         self.refused = files.read_json(self.refused_file) or {}
         self.last = None
         self.asked = 0
+        self.answered = False
         self.opener = urllib.request.build_opener(_NoRedirect)
 
     def read_robots(self, url: str) -> Robots:
@@ -171,36 +173,49 @@ class Fetcher:
         raise Missing("too many redirects")
 
     def _ask(self, url: str):
-        """One request, after the pause. Raises Stop when the answer means we should leave."""
+        """One request, after the pause. Raises Stop when the answer means we should leave.
+
+        Only a connection that broke off without any answer is tried again, twice and after long waits.
+        """
         host = urlsplit(url).netloc
         ours = self._ours(host)
         if not ours and host in self.refused:
             raise Missing(f"{host} refused earlier: {self.refused[host]}")
         delay = max([self.pause] + [r.delay for site, r in self.robots.items() if url.startswith(site + "/")])
-        if self.last is not None:
-            time.sleep(max(0.0, self.last + delay - time.monotonic()))
-        self.asked += 1
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": AGENT})
+        waits = list(LOST) if self.answered else []  # Without any answer yet there may be no network at all.
+        while True:
+            if self.last is not None:
+                time.sleep(max(0.0, self.last + delay - time.monotonic()))
+            self.asked += 1
             try:
-                answer = self.opener.open(request, timeout=60)
-            except urllib.error.HTTPError as error:
-                answer = error
-            with answer:
-                status, headers = answer.status, answer.headers
-                body = answer.read() if status == 200 else b""
-        except (OSError, http.client.HTTPException, UnicodeError) as error:
-            reason = str(getattr(error, "reason", None) or error) or type(error).__name__
-            if "Tunnel connection failed: 4" in reason:  # A proxy on the way refuses the host.
-                self._refuse(host, reason)
-            if ours:
-                raise Stop(f"{host} can't be reached from here: {reason}") from error
-            raise Missing(f"{host} can't be reached: {reason}") from error
-        finally:
-            self.last = time.monotonic()
+                status, headers, body = self._answer(url)
+                break
+            except (OSError, http.client.HTTPException, UnicodeError) as error:
+                reason = str(getattr(error, "reason", None) or error) or type(error).__name__
+                if "Tunnel connection failed: 4" in reason:  # A proxy on the way refuses the host.
+                    self._refuse(host, reason)
+                if waits and not isinstance(error, (UnicodeError, http.client.InvalidURL)):
+                    time.sleep(waits.pop(0))
+                    continue
+                if ours:
+                    raise Stop(f"{host} can't be reached from here: {reason}") from error
+                raise Missing(f"{host} can't be reached: {reason}") from error
+            finally:
+                self.last = time.monotonic()
+        self.answered = True
         if status in REFUSED:
             self._refuse(host, f"HTTP {status} for {url}")
         return status, headers, body
+
+    def _answer(self, url: str):
+        """The answer to one request: its status, headers and, if it is a page, the bytes."""
+        request = urllib.request.Request(url, headers={"User-Agent": AGENT})
+        try:
+            answer = self.opener.open(request, timeout=60)
+        except urllib.error.HTTPError as error:
+            answer = error
+        with answer:
+            return answer.status, answer.headers, answer.read() if answer.status == 200 else b""
 
     def _refuse(self, host: str, answer: str) -> None:
         """Stop the run. A picture host that refused is not asked again until refused.json is deleted."""

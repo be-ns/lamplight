@@ -172,6 +172,7 @@ void HalGPIO::update() {
   } else if (tapPhase == 1 && millis() - tapDownMs >= tapHoldMs) {
     tapPhase = 2;
   }
+  updateInjectedHomeKey();
 #endif
   const uint8_t pageButtons = inputMgr.capacitivePageButtonMask();
   capacitivePagePressed = (pageButtons & ~previousCapacitivePageButtons) != 0;
@@ -180,6 +181,27 @@ void HalGPIO::update() {
   usbStateChanged = (connected != lastUsbConnected);
   lastUsbConnected = connected;
 }
+
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+void HalGPIO::updateInjectedHomeKey() {
+  homeKeyPressEdge = homeKeyTapEdge = homeKeyLongEdge = false;
+  if (homeKeyPhase == 0) return;
+  if (homeKeyPhase == 1) {
+    homeKeyPhase = 2;
+    homeKeyDownMs = millis();
+    homeKeyPressEdge = true;
+    return;
+  }
+  const unsigned long held = millis() - homeKeyDownMs;
+  if (homeKeyPhase == 2 && held >= HOME_KEY_LONG_PRESS_MS) {
+    homeKeyPhase = 3;
+    homeKeyLongEdge = true;
+  }
+  if (held < homeKeyHoldMs) return;
+  homeKeyTapEdge = homeKeyPhase == 2;
+  homeKeyPhase = 0;
+}
+#endif
 
 bool HalGPIO::wasUsbStateChanged() const { return usbStateChanged; }
 
@@ -220,15 +242,30 @@ unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPower
 
 bool HalGPIO::hasHomeKey() const { return BoardConfig::hasHomeKey(); }
 
-bool HalGPIO::wasHomeKeyPressed() const { return inputMgr.wasHomeKeyPressed(); }
+bool HalGPIO::wasHomeKeyPressed() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (homeKeyPressEdge) return true;
+#endif
+  return inputMgr.wasHomeKeyPressed();
+}
 
-bool HalGPIO::wasHomeKeyTapped() const { return inputMgr.wasHomeKeyTapped(); }
+bool HalGPIO::wasHomeKeyTapped() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (homeKeyTapEdge) return true;
+#endif
+  return inputMgr.wasHomeKeyTapped();
+}
 
 bool HalGPIO::hasToggleSwitch() const { return inputMgr.hasToggleSwitch(); }
 
 bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 
-bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
+bool HalGPIO::wasHomeKeyLongPressed() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (homeKeyLongEdge) return true;
+#endif
+  return inputMgr.wasHomeKeyLongPressed();
+}
 
 bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
@@ -299,7 +336,7 @@ bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEn
 
 bool HalGPIO::wasTouchActivity() const {
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
-  if (tapPhase != 0) return true;
+  if (tapPhase != 0 || homeKeyPhase != 0 || homeKeyTapEdge) return true;
 #endif
   return inputMgr.wasTouchActivity();
 }

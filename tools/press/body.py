@@ -2,7 +2,7 @@
 
 import re
 from copy import deepcopy
-from html import escape
+from html import escape, unescape
 from urllib.parse import parse_qs, urldefrag, urlsplit
 
 import lxml.etree
@@ -136,6 +136,7 @@ class Body:
         elif name == "hr":
             self._flush()
             self.out.append("<hr/>")
+            self.style = self.style or "open"
         elif name in ("ul", "ol"):
             self._list(node, name)
         elif name == "blockquote":
@@ -146,7 +147,7 @@ class Body:
             self._figure(node)
         elif name in HEADINGS:
             self._block(node, HEADINGS[name])
-            self.style = "open"
+            self.style = self.style if self.style == "first" else "open"
         elif name == "pre":
             self._pre(node)
         elif is_caption(node) and name in PARTS:
@@ -195,7 +196,9 @@ class Body:
             text = re.sub(r"\s*<br/>(\s*<br/>)*\s*", "<br/>", text)
             text = re.sub(r"^((<\w+[^<>/]*>)*)(\s|<br/>)+", r"\1", text)
             text = re.sub(r"(\s|<br/>)+((</\w+>)*)$", r"\2", text)
-        return text
+        # The mark of a note stands at its word, not at the next one or alone on a new line.
+        text = re.sub(r"(?<!</sup>)\s+(<sup><a href=[^>]*>[^<]*</a></sup>)(?=\w)", r"\1 ", text)
+        return re.sub(r"(?<!</sup>)\s+(?=<sup><a href=)", "", text)
 
     def _flush(self) -> None:
         """End the block that is open, if it holds anything. Anchors without a block wait for the next one."""
@@ -207,8 +210,8 @@ class Body:
             self.out.append(anchors + text)
         elif self.wrap == "p":
             style = f' class="{self.style}"' if self.style else ""
-            if self.style == "first" and len(bare(text)) < 120:
-                style = ' class="open"'  # Too short to stand beside a letter of three lines.
+            if self.style == "first" and (len(bare(text)) < 120 or re.match(r"\W*\d", bare(text))):
+                style = ' class="open"'  # Too short to stand beside a letter of three lines, or a number.
             self.style = ""
             self.out.append(f"<p{style}>{anchors}{text}</p>")
         elif self.wrap == "caption":
@@ -262,7 +265,6 @@ class Body:
         if self._wrote(start):
             self.out.insert(start, f"<{name}>")
             self.out.append(f"</{name}>")
-            self.style = "" if style == "first" else style
 
     def _list(self, node, name: str) -> None:
         """A list. The firmware counts from 1, so other numbers are written into the items."""
@@ -321,15 +323,15 @@ class Body:
             self.sources.append((words, address))
 
     def _picture(self, node) -> None:
-        source = join(self.address, best_source(node))
+        source, alt = join(self.address, best_source(node)), squeeze(unescape(node.get("alt", "")))
         if tokens(node) & {"emoji", "smiley"}:
             self._text(node.get("alt"))
         elif not source:
-            self.record.drop("a picture without an address", squeeze(node.get("alt", "")), 1)
+            self.record.drop("a picture without an address", alt, 1)
         elif node.get("width") == "1":
             self.record.drop("a picture one pixel wide, which only counts visits", others=1)
         else:
-            self._add(self.pictures.picture(source, squeeze(node.get("alt", "")), self.captions.pop(node, "")))
+            self._add(self.pictures.picture(source, alt, self.captions.pop(node, "")))
 
     def _add(self, markup: str) -> None:
         """Something between blocks. A caption or a cell goes on after it."""
@@ -342,8 +344,11 @@ class Body:
         sources += node.xpath(".//source/@src | .//source/@data-src")
         found = [address for address in (join(self.address, source) for source in sources)
                  if urlsplit(address).scheme in ("http", "https")]
-        if found:
-            title = squeeze(node.get("title", "")) or urlsplit(found[0]).netloc
+        if found and still(found[0]):
+            self._add(self.pictures.still(squeeze(node.get("title", "")) or "A chart", still(found[0]), found[0]))
+        elif found:
+            kind = {"video": "A video", "audio": "A recording"}.get(tag(node), urlsplit(found[0]).netloc)
+            title = squeeze(node.get("title", "")) or kind
             self._add(self.pictures.code(title, watch(found[0])))
         else:
             self.record.drop("a player without an address", squeeze(node.get("title", "")), 1)
@@ -479,6 +484,12 @@ def best_source(image) -> str:
         return next((address for width, address in wide if width >= 1200), wide[-1][1])
     plain_ones = [image.get(name, "") for name in ("data-src", "data-lazy-src", "data-original", "src")]
     return next((address for address in plain_ones if address and not address.startswith("data:")), "")
+
+
+def still(address: str) -> str:
+    """The picture that a chart in a frame has of itself, for places that can't run it, or an empty string."""
+    chart = re.fullmatch(r"https://datawrapper\.dwcdn\.net/(\w+)(/\d+)?/?", address.partition("?")[0])
+    return f"https://datawrapper.dwcdn.net/{chart[1]}/full.png" if chart else ""
 
 
 def watch(address: str) -> str:

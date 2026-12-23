@@ -210,7 +210,11 @@ void pngCloseWithHandle(void* handle) {
 int32_t pngReadWithHandle(PNGFILE* pFile, uint8_t* pBuf, int32_t len) {
   HalFile* f = reinterpret_cast<HalFile*>(pFile->fHandle);
   if (!f) return 0;
-  return f->read(pBuf, len);
+  const int32_t got = f->read(pBuf, len);
+  if (got > 0 || len <= 0) return got;
+  // The library asks forever when a file ends early. It refuses zeros, and stops.
+  memset(pBuf, 0, len);
+  return len;
 }
 
 int32_t pngSeekWithHandle(PNGFILE* pFile, int32_t pos) {

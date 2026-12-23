@@ -21,6 +21,8 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#include "lamplight/LampFolio.h"
+#include "lamplight/screens/LampReaderSheet.h"
 
 class EpubReaderActivity final : public ReaderActivity {
 #ifdef BOARD_HAS_PSRAM
@@ -31,6 +33,19 @@ class EpubReaderActivity final : public ReaderActivity {
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
   std::unique_ptr<Section> section = nullptr;
+#if LAMPLIGHT
+  int sectionFontId = 0;  // the font `section` is laid out in
+  struct Relaid {         // where the last new layout for another font led
+    int fontId = 0;
+    int spine = -1;
+    int page = -1;
+    std::optional<uint32_t> offset;  // the text it was made to show
+  } relaid;
+  bool inkRedrawPending = false;  // the light went to or from Night
+  int shownSpine = -1;            // the page on the panel
+  int shownPage = -1;
+  LampFolio folio;
+#endif
   int currentSpineIndex = 0;
   int nextPageNumber = 0;
   std::optional<uint16_t> pendingPageJump;
@@ -76,6 +91,9 @@ class EpubReaderActivity final : public ReaderActivity {
     bool valid = false;
     int page = -1;
     uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
+#if LAMPLIGHT
+    bool nightInk = false;
+#endif
   };
   PagePrerender pagePrerender;
   // Boards with a panel driver that can leave the waveform time free; false
@@ -115,6 +133,26 @@ class EpubReaderActivity final : public ReaderActivity {
   // FreeInkUI chrome + tap targets for the overlay; created when it opens,
   // released when it closes.
   std::unique_ptr<ReaderToolbarUi> toolbarUi;
+#if LAMPLIGHT
+  // Lamplight's sheet takes its place. All about it is in lamplight/LampReading.cpp.
+  std::unique_ptr<LampReaderSheet> sheet;
+  std::vector<uint8_t> sheetSizes;  // of the text, along the track
+  void openPassages();
+  bool prepareSheet(Overlay target);  // False when there is no memory for it: then nothing is open.
+  void renderSheet() const;
+  void repaintSheet();
+  void handleSheetInput();
+  void activateSheetRow(int row);
+  bool sheetHasChapters() const;
+  static bool hasDictionary();
+  void sayOverPage(const char* message);
+  std::string pageText() const;
+  int textRowAt(int row) const;
+  int tocEntryAt(int place) const;
+  int chapterHere(bool& atItsStart) const;
+  void goToTocEntry(int entry);
+  void stepChapter(int direction);
+#endif
   // Modal option picker over the panel (same component the Settings screens
   // use), for enum rows: font size / line spacing / alignment / orientation /
   // auto page turn. Toggle rows stay one-tap toggles, as in Settings.
@@ -153,6 +191,13 @@ class EpubReaderActivity final : public ReaderActivity {
   static constexpr int MAX_FOOTNOTE_DEPTH = 3;
   SavedPosition savedPositions[MAX_FOOTNOTE_DEPTH] = {};
   int footnoteDepth = 0;
+#if LAMPLIGHT
+  // The page that the last link led to. As long as the reader is near it, the folio offers the way back.
+  SavedPosition linkTarget = {-1, -1};
+  bool offersWayBack() const;
+  void forgetOldLinks();
+  bool wayBackTapped() const;
+#endif
   // The back-stack outlives the reader (sleep, home) in links.bin so Back
   // still returns to where a followed link was tapped.
   void saveLinkStack() const;
@@ -221,6 +266,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
   void openOverlay(Overlay target);
+  void paintOverlay(Overlay previous, Overlay target, uint32_t paintsBefore);
   void closeOverlayToPage();
   void discardOverlayPage();
   void handleOverlayInput();
@@ -249,6 +295,9 @@ class EpubReaderActivity final : public ReaderActivity {
   void startClipSelection(int initialX = -1, int initialY = -1,
                           ClipSelectionActivity::Mode mode = ClipSelectionActivity::Mode::Clip);
   int clippingAtPoint(const Page& page, int x, int y) const;
+#if LAMPLIGHT
+  static bool isKept(uint16_t spineIndex, uint32_t startOffset, uint32_t endOffset);
+#endif
   void openClippings();
   void applyProgressChange(const ProgressChangeResult& progress);
   bool launchKOReaderSync();
@@ -293,6 +342,8 @@ class EpubReaderActivity final : public ReaderActivity {
   int getProgressBasisPoints() const override;
   // On the book's last page, with its chapter fully laid out (a partial layout's page total is an estimate).
   bool onLastPageOfBook() const;
+  // Whether this page is saved as the end of the book, which Home shows as 100%.
+  bool savesBookEnd() const;
   // The book percent at the end of the current page: as the status bar and toolbar show it.
   int pageEndPercent() const;
   void renderBook() override;
@@ -307,12 +358,21 @@ class EpubReaderActivity final : public ReaderActivity {
   void loop() override;
   void prepareForSleep() override;
   void render(RenderLock&& lock) override;
+#if LAMPLIGHT
+  void inkChanged() override {
+    inkRedrawPending = true;
+    requestUpdate();
+  }
+#endif
 
   bool pageTurn(bool isForward) override;
   bool skipPages(int amount) override;
   bool remoteShortcut(bool readerMenu) override;
   bool isAtEndOfBook() const override;
   void onReturnFromEndOfBook() override;
+#if LAMPLIGHT
+  void goToPassage(const ProgressChangeResult& place) override { applyProgressChange(place); }
+#endif
 
   bool skipLoopDelay() override;
   // Auto page turn is reading without input, so it must not trip the sleep timeout.

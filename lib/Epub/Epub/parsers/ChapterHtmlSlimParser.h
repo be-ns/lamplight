@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "Epub/FootnoteEntry.h"
+#include "Epub/LampNotes.h"
 #include "Epub/ParsedText.h"
 #include "Epub/ReaderRenderSpec.h"
 #include "Epub/VisibleTextUtils.h"
@@ -21,6 +22,8 @@
 #include "Epub/css/CssStyle.h"
 
 class Page;
+class PageElement;
+class PageLine;
 class GfxRenderer;
 class Epub;
 
@@ -36,6 +39,9 @@ class ChapterHtmlSlimParser {
   int depth = 0;
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
+#if LAMPLIGHT
+  int captionUntilDepth = INT_MAX;
+#endif
   int italicUntilDepth = INT_MAX;
   // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
   // hyphenated: a title split across lines mid-word reads badly.
@@ -132,7 +138,8 @@ class ChapterHtmlSlimParser {
     char text[MAX_DROP_CAP_BYTES + 1] = {};
     uint8_t length = 0;
     uint8_t codepoints = 0;
-    uint8_t lines = 0;  // text lines the letter spans
+    uint8_t lines = 0;        // text lines the letter spans
+    uint32_t fontFamily = 0;  // the letter's own, 0 for the paragraph's
     bool bold = false;
     bool firstLetterPending = false;  // capture the current block's first letter
     int spanDepth = -1;               // capturing the text of the span at this depth
@@ -151,22 +158,44 @@ class ChapterHtmlSlimParser {
     int16_t top = -1;  // content extent on the current page
     int16_t bottom = -1;
     bool continued = false;  // sliced onto an earlier page
+#if LAMPLIGHT
+    uint16_t firstElement = 0;  // of its content on this page
+#endif
   };
   static constexpr size_t MAX_BOX_SCOPES = 8;
 
   // Page-break carry-over: a paragraph's orphan/widow lines and a heading kept with what
   // follows move to the next page instead of being left behind.
   static constexpr size_t MAX_CARRIED_LINES = 6;
+#if LAMPLIGHT
+  // Lines that a larger word pushed off the grid go back to it by this much each. Too little to see.
+  static constexpr int GRID_NUDGE = 2;
+#endif
   const ParsedText* layoutParagraph = nullptr;
   bool layoutParagraphHasDropCap = false;
   uint8_t paragraphLinesOnPage = 0;
   uint8_t keepWithNextLines = 0;                       // trailing heading lines on this page
   uint32_t recentLineOffsets[MAX_CARRIED_LINES] = {};  // visible offsets of this page's last lines, newest last
   uint8_t recentLineCount = 0;
+#if LAMPLIGHT
+  bool rubyInParagraph = false;
+  int16_t lastLineBottom = 0;      // where the page's last text line ends, spacing included
+  bool returnsToGrid = false;      // a larger word pushed the last line off the grid; the next ones go back to it
+  uint8_t linesAbovePicture = 0;   // heading lines right above the page's last picture
+  int narrowestJustifiedFont = 0;  // ParsedText::narrowestJustified() of the font measured last
+  int narrowestJustified = 0;
+  bool textInChapter = false;  // body text stands above, since the chapter began
+#endif
   size_t linesToCarry(size_t& paragraphLines) const;
   size_t keepWithNextCarry() const;
   bool canCarry(size_t carry) const;
-  void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset);
+  void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset,
+                              std::unique_ptr<PageElement> picture = nullptr);
+#if LAMPLIGHT
+  bool pictureGoesAlong(size_t carry, int nextLineHeight) const;
+  int paddingOfMovedBoxes(size_t remaining) const;
+  void leaveMovedContent(size_t remaining, int movedTop);
+#endif
   std::vector<BoxScope> boxScopes;
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
   // ponytail: buffer at most 160 tokens / 2 KB per row; larger rows use stacked flow.
@@ -220,7 +249,10 @@ class ChapterHtmlSlimParser {
   // anchors needs ~28 KB contiguous, and a failed allocation aborts).
   int completedPageCount = 0;
   std::deque<std::pair<std::string, uint16_t>> anchorData;
-  std::string pendingAnchorId;          // deferred until after previous text block is flushed
+  std::string pendingAnchorId;  // deferred until after previous text block is flushed
+#if LAMPLIGHT
+  std::vector<uint16_t> anchorElements;  // for the anchors on this page, how many elements stood before each
+#endif
   std::vector<std::string> tocAnchors;  // the list of anchors that are TOC chapter boundaries
   uint16_t xpathParagraphIndex = 0;
   uint16_t xpathListItemIndex = 0;
@@ -262,10 +294,41 @@ class ChapterHtmlSlimParser {
   void updateEffectiveInlineStyle();
   void startNewTextBlock(const BlockStyle& blockStyle, bool paragraphEnd = true);
   void flushPendingAnchor();
+  void recordPendingAnchor(size_t elementsBefore);
   void completeCurrentPage();
   void emitCurrentPage();
   void noteContent(int top, int bottom);
   int lastLineGlyphBottom() const;
+#if LAMPLIGHT
+  int smallLineShift(int lineFontId) const;
+  void alignToLineGrid(int layoutFontId, int paddingTop);
+  int onLineGrid(int y, int floor) const;
+  int nextLineTop(const TextBlock& line, int y, const PageLine* above) const;
+  int lineTopOnPage(const PageLine& line) const;
+  const PageLine* lineAbove() const;
+  int lineSpace(const TextBlock& line) const;
+  bool keepsLineGrid(const TextBlock& line) const;
+  bool opensSection(const char* name, const CssStyle& style) const;
+  bool belowSectionHeading() const;
+
+  // Notes at the foot of the page: LampPageNotes.cpp
+  struct PageNote {
+    lamplight::Note* note;
+    int lineTop;  // of the line with its mark
+    std::vector<std::unique_ptr<TextBlock>> lines;
+  };
+  lamplight::Notes* notes = nullptr;
+  std::vector<PageNote> pageNotes;  // of this page
+  uint16_t footHeight = 0;          // what they take from viewportHeight
+  bool insideNoteMark = false;
+  void keepRoomForNotes(const TextBlock& line, int contentHeight);
+  bool isShownBelow(const char* href) const;
+  void setFootHeight();
+  void addNotesToPage();
+  std::vector<PageNote> takeNotesFrom(int top);
+  std::vector<std::unique_ptr<TextBlock>> layOutNote(const lamplight::Note& note);
+  void leaveEmptyLine();
+#endif
   void openBoxScope(BlockStyle& ownStyle, const CssStyle& cssStyle);
   void closeBoxScope();
   void emitBoxSegment(const BoxScope& box, bool closing);
@@ -348,6 +411,9 @@ class ChapterHtmlSlimParser {
   }
   void setParagraphIndentSpaces(const uint8_t spaces) { paragraphIndentSpaces = spaces; }
   void setPublisherFonts(const PublisherFonts mode) { publisherFonts = mode; }
+#if LAMPLIGHT
+  void setNotes(lamplight::Notes* chapterNotes) { notes = chapterNotes; }
+#endif
 
   // One-shot parse: builds every page before returning (begin + step* + finish).
   bool parseAndBuildPages();
@@ -367,6 +433,8 @@ class ChapterHtmlSlimParser {
 
   void addLineToPage(std::unique_ptr<TextBlock> line, uint32_t visibleOffset);
   const std::deque<std::pair<std::string, uint16_t>>& getAnchors() const { return anchorData; }
+  // What an anchor on a later page marks can still move to the page after it.
+  int completedPages() const { return completedPageCount; }
 
   // Byte progress of the in-flight parse, used to estimate a still-building section's total page
   // count (a giant single-spine book never fully lays out, so its real count is unknown). Valid

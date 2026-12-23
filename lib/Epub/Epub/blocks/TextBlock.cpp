@@ -7,7 +7,9 @@
 #include <Memory.h>
 #include <MemoryManager.h>
 #include <Serialization.h>
+#include <Utf8.h>
 
+#include <algorithm>
 #include <cstring>
 #include <string_view>
 
@@ -232,6 +234,24 @@ int TextBlock::extraAscent(const GfxRenderer& renderer, const int sectionFontId)
          renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
 }
 
+#if LAMPLIGHT
+int TextBlock::largerWordsTop(const GfxRenderer& renderer, const int sectionFontId) const {
+  const int ownAscent = renderer.getFontAscenderSize(renderFontId(renderer, blockFontId(sectionFontId), sectionFontId));
+  int highest = 0;
+  for (uint16_t i = 0; i < numWords; ++i) {
+    const int font = renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId);
+    if (renderer.getFontAscenderSize(font) <= ownAscent) continue;
+    const auto* text = reinterpret_cast<const unsigned char*>(wordText(i));
+    while (const uint32_t cp = utf8NextCodepoint(&text)) {
+      int32_t advance = 0;
+      int top = 0;
+      if (renderer.getCodepointMetrics(font, cp, wordStyle(i), advance, top)) highest = std::max(highest, top);
+    }
+  }
+  return highest;
+}
+#endif
+
 void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, const int x, const int y) const {
   if (!isValid) {
     LOG_ERR("TXB", "Render skipped: invalid block");
@@ -263,6 +283,13 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
   if (!renderer.glyphIntersectsStrip(0, y - topOverhang, renderer.getScreenWidth(), y + rubyShift + 2 * ascender)) {
     return;
   }
+
+#if LAMPLIGHT
+  if (ruleAbove && !scanning) {
+    const int ruleY = y + rubyShift + ascender - lamplight::RULE_ABOVE_BASELINE;
+    renderer.fillRect(x, ruleY, lamplight::RULE_WIDTH, 1);
+  }
+#endif
 
   // Resolve ruby positions. Layout (extractLine) has already reserved extraStartOffset on the
   // left and extraEndOffset on the right, so the centered rubyX is always within the page margins.
@@ -530,7 +557,8 @@ bool TextBlock::serialize(HalFile& file) const {
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
   serialization::writePod(file,
-                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0)));
+                          static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) | (displayPresent ? FLAG_DISPLAY : 0) |
+                                               (ruleAbove ? FLAG_RULE : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
   if (displayPresent) {
@@ -595,7 +623,7 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   if (hasDisplay) {
     serialization::readPod(file, displayBytes);
   }
-  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY)) != 0 || (hasDisplay && wc == 0)) {
+  if ((flags & ~(FLAG_FOCUS | FLAG_DISPLAY | FLAG_RULE)) != 0 || (hasDisplay && wc == 0)) {
     LOG_ERR("TXB", "Deserialization failed: bad flags 0x%02X", flags);
     return nullptr;
   }
@@ -622,6 +650,9 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   block->displayBytes = displayBytes;
   block->focusPresent = (flags & FLAG_FOCUS) != 0;
   block->displayPresent = hasDisplay;
+#if LAMPLIGHT
+  block->ruleAbove = (flags & FLAG_RULE) != 0;
+#endif
 
   if (wc > 0) {
     const size_t size = arenaSize(wc, block->focusPresent, textBytes, hasDisplay, displayBytes);

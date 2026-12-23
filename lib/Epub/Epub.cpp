@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Epub/LampLayout.h"
 #include "Epub/parsers/ContainerParser.h"
 #include "Epub/parsers/ContentOpfParser.h"
 #include "Epub/parsers/TocNavParser.h"
@@ -285,7 +286,7 @@ bool Epub::parseTocNcxFile(ZipFile* sharedZip) const {
   return true;
 }
 
-bool Epub::parseTocNavFile(ZipFile* sharedZip) const {
+bool Epub::parseTocNavFile(ZipFile* sharedZip, [[maybe_unused]] std::string* textReferenceHref) const {
   // the nav file should have been specified in the content.opf file (EPUB 3)
   if (tocNavItem.empty()) {
     LOG_DBG("EBP", "No nav file specified");
@@ -308,6 +309,9 @@ bool Epub::parseTocNavFile(ZipFile* sharedZip) const {
   // and the HTMLX nav file will have hrefs relative to itself
   const std::string navContentBasePath = tocNavItem.substr(0, tocNavItem.find_last_of('/') + 1);
   TocNavParser navParser(navContentBasePath, navSize, bookMetadataCache.get());
+#if LAMPLIGHT
+  if (lamplight::layoutOn) navParser.findBodyStart(textReferenceHref);
+#endif
 
   if (!navParser.setup()) {
     LOG_ERR("EBP", "Could not setup toc nav parser");
@@ -688,7 +692,7 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss) {
   // Try EPUB 3 nav document first (preferred)
   if (!tocNavItem.empty()) {
     LOG_DBG("EBP", "Attempting to parse EPUB 3 nav document");
-    tocParsed = parseTocNavFile(sharedZip);
+    tocParsed = parseTocNavFile(sharedZip, &bookMetadata.textReferenceHref);
   }
 
   // Fall back to NCX if nav parsing failed or wasn't available

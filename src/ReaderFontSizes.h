@@ -57,6 +57,9 @@ std::vector<uint8_t> readerFontPointSizes(const SdCardFontRegistry* registry, co
 // runs inside the page render loop and must not allocate.
 uint8_t snapToNearestPointSize(const uint8_t* sizes, size_t count, uint8_t pt);
 
+// The size `steps` places above `pt` in `sizes`, or the largest one.
+uint8_t largerPointSize(const std::vector<uint8_t>& sizes, uint8_t pt, size_t steps);
+
 inline uint8_t snapToNearestPointSize(const std::vector<uint8_t>& sizes, const uint8_t pt) {
   return sizes.empty() ? pt : snapToNearestPointSize(sizes.data(), sizes.size(), pt);
 }

@@ -7,6 +7,9 @@
 namespace clippingText {
 inline bool hasVisibleText(const char* text) {
   if (!text) return false;
+#if LAMPLIGHT
+  if (std::string_view(text) == "\u202F") return false;  // a narrow space that stands alone
+#endif
   for (const auto* p = reinterpret_cast<const uint8_t*>(text); *p != 0; ++p) {
     if (*p > ' ') return true;
   }

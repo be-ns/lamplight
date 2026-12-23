@@ -27,17 +27,17 @@ Not in scope: streaks, goals, percentages, statistics, ratings, notifications, t
 ## Objects
 
 **Piece** (book, article or lesson; id is its card path). States: shelf, new, reading, finished, dropped.
-Added is new if it is in the newest issue or was sent by the reader, else shelf. New becomes shelf when a newer issue arrives or after 30 days. Reading starts at the first body page; finished is past the last page. Drop leaves Continue and Next without a confirmation; opening brings it back.
+Added is new if it is in the newest issue or was sent by the reader, else shelf. New becomes shelf when a newer issue arrives or after 30 days. Reading starts at the first body page; finished is past the last page. A piece left on its last page is still being read, and one that finished stays finished when the reader wakes up on it. Drop leaves Continue and Next without a confirmation. Opening a dropped or finished piece from a list brings it back.
 
 **Passage**: a kept highlight, with title, author and source. Keep, look up, go to, share as QR, remove (one confirmation). Uses `ClippingStore`.
 
 **Issue**: a numbered, special or notes collection from a Source.
 
-**Source**: a card folder. Defaults: `/Works in Progress` (Magazine), `/Books`, `/Lessons`. It shows a new count, or a neutral total when nothing is new.
+**Source**: a card folder. Defaults: `/Works in Progress` (Magazine), `/Books`, `/Lessons`. It shows a new count, or a neutral total when nothing is new. A magazine without its catalog has nothing new: its archive arrived in one day.
 
-**Next**: up to 5 chosen, 3 shown. Fills with the next unread piece in the newest issue, one archive piece (changes on Monday or on Not now), and the newest unread book or lesson. Not now hides a piece for 7 days. Never empty while one unread piece exists.
+**Next**: up to 5 chosen, 3 shown. Fills with the next unread piece in the newest issue, one archive piece (changes on Monday or on Not now, and goes on to the following issue), and the newest unread book or lesson. Rows that stay empty get one article from each following back issue. Not now hides a piece for 7 days. Never empty while one unread piece exists.
 
-**Time left**: words x (1 - progress) / speed, starting at 230 words a minute. Without a word count, bytes x (1 - progress) / 1650. After 5 sessions of at least 3 minutes use the median, clamped to 120-500. Under 2 pages "last page", under 90 minutes "N minutes left", else "N hours left".
+**Time left**: words x (1 - part of the text before this page) / speed, starting at 230 words a minute. Without a word count, bytes / 1650 in place of words / speed. The opener and the sources of an article are not text. After 5 sessions of at least 3 minutes use the median, clamped to 120-500. When fewer than two pages follow "last page", under 90 minutes "N minutes left" (rounded up, as on the opener), else "N hours left" (to the nearest hour). Home and the foot of the page count with the same code, `src/lamplight/TextPlace.h`.
 
 ## Data
 
@@ -45,7 +45,7 @@ In `/.crosspoint/lamplight/`:
 
 - `sources.json` `{version:1, sources:[{id,title,short_title,kind,folder}]}`
 - `next.json` `{version, chosen[], snoozed[{path,until}]}`
-- `states.json` `{version, items[{path,state,changed}]}`: finished and dropped only, 2000 at most
+- `states.json` `{version, items[{path,state,changed,topic,left}]}`: finished and dropped only, 2000 at most. `left` is the page a finished piece was closed on, when not at its end
 - `light.json` `{version, light_on, day_step:14, warmth:60, night_floor_step:6, is_night, return_state}`
 
 Catalog, in `<source>/.catalog/`:
@@ -66,11 +66,11 @@ Limits: 2000 pieces, 60 per file, 64 KB per file. No issues: key `all`. No catal
 
 Never below 3000 Hz. A "Steady light" setting uses 9765 Hz, 12 bit for the night range.
 
-States: off, day, night. Home tap from day or off goes to night: remember the state, fade to the floor, warm only, then night ink in one fast refresh. Home tap from night goes back. Changing light or warmth at night becomes day at the new value. Sleep keeps the state; wake restores it, never brighter, in the right ink first time.
+States: off, day, night. Home tap from day or off goes to night: remember the state, fade to the floor, warm only, then night ink in one fast refresh. Home tap from night goes back. Changing light or warmth at night becomes day at the new value. It keeps Night's warm color so that nothing jumps; the chosen warmth changes only when the warmth itself was moved. Sleep keeps the state; wake restores it, never brighter, in the right ink first time.
 
 Fade down 200 ms, up 600 ms, starting within 100 ms of the tap. No card writes during a fade; save once, 1 s after the last change. In code this is `LampNight`, because CrossPoint's "night mode" means inverted output.
 
-**Lowest light** finds the night floor: starting from step 1 the light rises one step every 2 s until the reader taps.
+**Lowest light** finds the night floor: step 1 stays lit until the reader taps Start, so that the eyes can get used to the dark. Then the light rises one step every 2 s until a tap on the page, and the screen says where it stopped. When the question comes over a page, the Home key goes back to that page.
 
 ## Type
 
@@ -87,6 +87,8 @@ Fade down 200 ms, up 600 ms, starting within 100 ms of the tap. No card writes d
 
 **Night ink** swaps LamplightNight in under the same font id and skips the gray pass.
 
+**White on black**, always or only at Night, lays the page out two sizes larger, without gray edges, and dithers pictures. The chosen size and the reading place stay.
+
 ## Look
 
 Text runs x 28-452. Spaces 6, 12, 22, 34, 68. Rules: hair 1, strong 2, double 2+3 gap+1. No rounded corners, no shadows, words before icons. Touch targets at least 56, preferably 64. Three line ornaments: lamp, sprig, moon, one per screen, never on body pages.
@@ -95,13 +97,14 @@ Page turns use a fast refresh; a half refresh every 15 pages by day and 30 at ni
 
 ## Screens
 
-- **Home**: Continue [16,52,448,350] with title, standfirst, ornament or real cover, source and time left. Next [16,402,448,294], three rows of 84. Up to three Sources below, [y 696, h 88].
+- **Home**: Continue [16,52,448,350] with title, standfirst, ornament or real cover, source and time left. Next [16,402,448,294], three rows of 84. Up to three Sources below, [y 696, h 88]. A piece that does not open says so once, and is not offered again until the next start or until it opens.
 - **Issues**: newest issue in a cell [28,64,424,136], then a 5x5 grid from y 200, cells 84.8x100. Special, Notes and Topics below y 700.
 - **Contents**: 5 rows of 120 from y 122; page rows, no scrolling. Tap opens, hold offers Read next and Drop.
 - **Opener**: a typeset title page, built into article EPUBs by `press`.
 - **Reader**: rule at y 748 whose read part is thicker, with nodes at chapters (none over 12) and time left at baseline 780. Left third is back, right two thirds forward, center opens the toolbar, hold and drag keeps a passage. Left edge is light, right edge is warmth.
 - **Light sheet**: swipe down anywhere; height 410. Night bar, light and warmth tracks, White on black, Clean the page.
 - **Lowest light**: see Light.
+- **Gray check**: once, at the first start by day. A line with gray edges, "Are the edges of these letters clean?", Yes and No. BOE panels start without gray edges.
 - **Finish**: "Finis", what you kept, one suggestion from Next.
 - **Sleep**: the real cover, or a typeset title in a double frame. No progress, time or battery. The light goes off after the refresh.
 

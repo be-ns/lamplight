@@ -388,6 +388,13 @@ std::unique_ptr<Page> Page::deserialize(HalFile& file) {
         return nullptr;
       }
       page->elements.push_back(std::move(pl));
+#if LAMPLIGHT
+    } else if (tag == TAG_PageNoteLine) {
+      auto line = PageLine::deserialize(file);
+      if (!line) return nullptr;
+      line->setNote();
+      page->elements.push_back(std::move(line));
+#endif
     } else if (tag == TAG_PageImage) {
       auto pi = PageImage::deserialize(file);
       if (!pi) {

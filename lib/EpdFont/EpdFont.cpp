@@ -6,6 +6,24 @@
 
 #include "ShapingTokens.h"
 
+#if LAMPLIGHT
+#include <Epub/LampLayout.h>
+
+namespace {
+// Lamplight draws nothing for these, whatever a font holds for them: many have no glyph, and would
+// show as the box for unknown characters, and some have a picture of the character's name.
+bool isInvisible(const uint32_t cp) { return cp >= 0x200B && lamplight::layoutOn && lamplight::drawsNothing(cp); }
+
+// A character that looks the same, for fonts without the no-break one.
+uint32_t breakingTwin(const EpdFont& font, const uint32_t cp) {
+  if (!lamplight::layoutOn) return 0;
+  if (cp == 0x2011) return '-';
+  if (cp == 0x202F) return font.hasCodepoint(0x2009) ? 0x2009 : ' ';
+  return 0;
+}
+}  // namespace
+#endif
+
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
                             int* maxY, const EpdFont* fallback, const bool omitMissing) const {
   *minX = startX;
@@ -239,6 +257,13 @@ const EpdFont* EpdFont::fontForCodepoint(const uint32_t cp, const EpdFont* fallb
 }
 
 const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t* index) const {
+#if LAMPLIGHT
+  if (isInvisible(cp)) {
+    if (index) *index = GlyphBitmapSource::SOLID;  // no bitmap to look for
+    scratch = {};
+    return &scratch;
+  }
+#endif
   const int count = data->intervalCount;
   if (count == 0 && !data->glyphMissHandler) return nullptr;
 
@@ -273,6 +298,9 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
 
   // The turned comma uses the matching quotation-mark shape when absent.
   if (cp == 0x02BB && hasCodepoint(0x2018)) return getGlyph(0x2018, scratch, index);
+#if LAMPLIGHT
+  if (const uint32_t twin = breakingTwin(*this, cp)) return getGlyph(twin, scratch, index);
+#endif
 
   if (cp != REPLACEMENT_GLYPH) {
     return getGlyph(REPLACEMENT_GLYPH, scratch, index);
@@ -281,6 +309,9 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
 }
 
 bool EpdFont::hasCodepoint(const uint32_t cp) const {
+#if LAMPLIGHT
+  if (isInvisible(cp)) return true;
+#endif
   const int count = data->intervalCount;
   if (count > 0) {
     const EpdUnicodeInterval* intervals = data->intervals;

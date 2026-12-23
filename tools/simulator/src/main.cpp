@@ -110,7 +110,11 @@ void installHandlers() {
         machine->resetReason == ESP_RST_DEEPSLEEP ? "wake" : reasons[std::min(machine->resetReason, 4)]);
   if (machine->powerHeldUntilUs > machine->nowUs) {
     setButton(PIN_POWER, true);
-    at(machine->powerHeldUntilUs, [] { setButton(PIN_POWER, false); });
+    setButton(PIN_DOWN, machine->downHeld);
+    at(machine->powerHeldUntilUs, [] {
+      setButton(PIN_POWER, false);
+      setButton(PIN_DOWN, false);
+    });
   }
 
   installHandlers();
@@ -228,6 +232,7 @@ static int run(int argc, char** argv) {
     machine->nowUs = 0;
     machine->randomState = 0x9E3779B97F4A7C15ull;
     memset(machine->panel.glass, 0xFF, sizeof(machine->panel.glass));
+    machine->batteryPercent = 80;
     machine->rtcValid = haveTime;
     machine->rtcBaseUs = firstBootTime * 1000000;
   }
@@ -264,6 +269,7 @@ static int run(int argc, char** argv) {
     const int code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     machine->wakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
     machine->powerHeldUntilUs = 0;
+    machine->downHeld = false;
     if (code == static_cast<int>(Exit::ScriptDone)) break;
     if (code == static_cast<int>(Exit::Restart)) {
       machine->resetReason = ESP_RST_SW;

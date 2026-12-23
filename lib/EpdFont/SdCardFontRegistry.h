@@ -103,6 +103,11 @@ class SdCardFontRegistry {
 
  private:
   std::vector<SdCardFontFamilyInfo> families_;  // sorted alphabetically
+#if LAMPLIGHT
+  // Weights of the Lamplight face that are not a choice of their own: findFamily()
+  // knows them, getFamilies() and so every font list does not.
+  std::vector<SdCardFontFamilyInfo> cuts_;
+#endif
 
   static bool parseFilename(const char* filename, uint8_t& size, uint8_t& style);
   // True when `filename` is exactly "<family>_<size>.cpfont", the name

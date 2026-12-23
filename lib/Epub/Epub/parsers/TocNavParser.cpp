@@ -63,6 +63,21 @@ void XMLCALL TocNavParser::startElement(void* userData, const XML_Char* name, co
     return;
   }
 
+#if LAMPLIGHT
+  if (self->bodyStart && self->bodyStart->empty() && strcmp(name, "a") == 0) {
+    const char* href = nullptr;
+    bool isBody = false;
+    for (int i = 0; atts[i]; i += 2) {
+      if (strcmp(atts[i], "href") == 0) href = atts[i + 1];
+      if (strcmp(atts[i], "epub:type") == 0) isBody = strstr(atts[i + 1], "bodymatter") != nullptr;
+    }
+    if (href && isBody) {
+      const std::string target = self->baseContentPath + href;
+      *self->bodyStart = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(target.substr(0, target.find('#'))));
+    }
+  }
+#endif
+
   if (self->state == IN_HTML && strcmp(name, "body") == 0) {
     self->state = IN_BODY;
     return;

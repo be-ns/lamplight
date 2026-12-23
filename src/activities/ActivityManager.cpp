@@ -4,6 +4,7 @@
 #include <BoardConfig.h>
 #include <FontCacheManager.h>
 #include <FsHelpers.h>
+#include <HalClock.h>
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalPowerManager.h>
@@ -25,6 +26,13 @@
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampFonts.h"
+#include "lamplight/LampNight.h"
+#include "lamplight/screens/LampGrayScreen.h"
+#include "lamplight/screens/LampHomeScreen.h"
+#include "lamplight/screens/LampLightSheet.h"
+#include "lamplight/screens/LampLowestScreen.h"
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
 #include "network/UsbDriveActivity.h"
@@ -38,6 +46,20 @@
 #include "util/FullScreenMessageActivity.h"
 
 static portMUX_TYPE activityManagerSpinlock = portMUX_INITIALIZER_UNLOCKED;
+
+#if LAMPLIGHT
+namespace {
+// Without memory for it, the screen in front stays.
+template <typename Screen, typename... Args>
+void pushLampScreen(GfxRenderer& renderer, MappedInputManager& mappedInput, Args... args) {
+  if (auto screen = makeUniqueNoThrow<Screen>(renderer, mappedInput, args...)) {
+    activityManager.pushActivity(std::move(screen));
+  } else {
+    LOG_ERR("ACT", "OOM: Lamplight screen");
+  }
+}
+}  // namespace
+#endif
 
 ActivityManager::ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : renderer(renderer), mappedInput(mappedInput), renderingMutex(xSemaphoreCreateMutex()) {
@@ -86,9 +108,15 @@ void ActivityManager::renderTaskLoop() {
     RenderLock lock;
     if (currentActivity) {
       HalPowerManager::Lock powerLock;  // Ensure we don't go into low-power mode while rendering
+#if LAMPLIGHT
+      const bool inverted = LAMP_NIGHT.whiteOnBlack();
+      LAMP_FONTS.useInk(renderer, lamplight::enabled() && LAMP_NIGHT.nightInk());
+#else
+      const bool inverted = SETTINGS.screenInverted != 0;
+#endif
       // Night mode is a global output polarity applied to every activity.
       // The sleep screen forces normal polarity itself (SleepActivity).
-      display.setInverted(SETTINGS.screenInverted != 0);
+      display.setInverted(inverted);
       const uint32_t renderingVisit = screenVisit;
       currentActivity->render(std::move(lock));
       paintedVisit.store(renderingVisit, std::memory_order_release);
@@ -162,9 +190,16 @@ void ActivityManager::loop() {
       // The header back button shares this band; its taps stay Back.
       statusBarTap = mappedInput.wasScreenTapped(tx, ty) && ty < 44 && !HeaderBackTapTarget::contains(tx, ty);
     }
-    if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" &&
+    // The screen for the lowest light moves the light itself.
+    if (mappedInput.hasTouch() && currentActivity->name != "FrontlightPanel" && currentActivity->name != "LampLowest" &&
         (statusBarTap || mappedInput.wasLightPanelGesture())) {
       haptic_feedback::touchAction();
+#if LAMPLIGHT
+      if (LAMP_NIGHT.present()) {
+        pushLampScreen<LampLightSheet>(renderer, mappedInput);
+        return;
+      }
+#endif
       pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
       return;
     }
@@ -409,6 +444,16 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+#if LAMPLIGHT
+  if (lamplight::enabled()) {
+    if (auto home = makeUniqueNoThrow<LampHomeScreen>(renderer, mappedInput, cleanInitialRefresh)) {
+      replaceActivity(std::move(home));
+      return;
+    }
+    // There must be a Home to go to.
+    LOG_ERR("ACT", "OOM: Lamplight Home");
+  }
+#endif
   replaceActivity(std::make_unique<HomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh));
 }
 void ActivityManager::goToCrashReport() { replaceActivity(std::make_unique<CrashActivity>(renderer, mappedInput)); }
@@ -460,13 +505,37 @@ bool ActivityManager::remoteClick(const RemoteButton button) {
 }
 
 bool ActivityManager::isForegroundHomeShown() const {
-  return pendingAction == PendingAction::None && currentActivity && currentActivity->name == "Home" &&
+  return pendingAction == PendingAction::None && currentActivity && currentActivity->isHomeActivity() &&
          paintedVisit.load(std::memory_order_acquire) == screenVisit;
 }
 
 #if LAMPLIGHT
 bool ActivityManager::isNightLightScreen() const {
-  return currentActivity && (currentActivity->isReaderActivity() || currentActivity->isHomeActivity());
+  return currentActivity && (currentActivity->isReaderActivity() || currentActivity->isHomeActivity() ||
+                             currentActivity->name == "FrontlightPanel");
+}
+
+void ActivityManager::inkChanged() {
+  if (!currentActivity) return;
+  // The light sheet leaves it to the page below, which changes when the sheet closes.
+  if (SETTINGS.cleanAfterNight && currentActivity->name != "FrontlightPanel") {
+    renderer.promoteNextRefresh(HalDisplay::HALF_REFRESH);
+  }
+  currentActivity->inkChanged();
+}
+
+void ActivityManager::askLowestLight() {
+  // Not over the light sheet: it is drawn onto the page below it.
+  if (pendingAction != PendingAction::None || currentActivity->name == "FrontlightPanel") return;
+  struct tm now;
+  const bool day = halClock.localTime(now) && now.tm_hour >= 6 && now.tm_hour < 18;
+  if (!day && LAMP_NIGHT.takeFloorQuestion()) pushLampScreen<LampLowestScreen>(renderer, mappedInput, /*asked=*/true);
+}
+
+void ActivityManager::askGrayLetters() {
+  if (SETTINGS.grayAsked || pendingAction != PendingAction::None || !currentActivity) return;
+  if (!currentActivity->isHomeActivity() && !currentActivity->isReaderActivity()) return;
+  if (LampGrayScreen::takeQuestion()) pushLampScreen<LampGrayScreen>(renderer, mappedInput);
 }
 
 bool ActivityManager::isCrashReport() const { return currentActivity && currentActivity->name == "Crash"; }

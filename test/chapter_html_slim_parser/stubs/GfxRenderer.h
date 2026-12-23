@@ -59,13 +59,15 @@ class GfxRenderer {
   mutable std::string boxPaints;
   void fillRect(int, int, int, int, bool = true) const { boxPaints += 'b'; }
   void fillRectDither(int, int, int, int, Color) const { boxPaints += 's'; }
-  // Fixture glyphs: 8 px advance, capitals 10 px tall.
+  // Fixture glyphs: 8 px advance, capitals 10 px tall unless a test sets its fonts' own.
+  std::map<int, int> glyphTops;
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
     return 8 * scale256 / 256;
   }
-  bool getCodepointMetrics(int, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top) const {
+  bool getCodepointMetrics(int fontId, uint32_t, EpdFontFamily::Style, int32_t& advanceFP, int& top) const {
     advanceFP = 8 << 4;
-    top = 10;
+    const auto found = glyphTops.find(fontId);
+    top = found == glyphTops.end() ? 10 : found->second;
     return true;
   }
   struct LaidOutText {

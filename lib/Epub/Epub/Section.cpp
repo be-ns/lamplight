@@ -95,8 +95,9 @@ namespace {
 // v80: Small caps measure with a smaller font size when one exists.
 // v81: Support final shaping of Arabic ae (U+06D5)
 #if LAMPLIGHT
-// CrossPoint's version plus 100, so neither firmware reads the other's pages from a shared card.
-constexpr uint8_t SECTION_FILE_VERSION = 181;
+// Lamplight's own numbers, so neither firmware reads the other's pages from a shared card. Raise it
+// with every change of layout, here or upstream.
+constexpr uint8_t SECTION_FILE_VERSION = 188;
 #else
 constexpr uint8_t SECTION_FILE_VERSION = 81;
 #endif
@@ -470,7 +471,13 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   // Collect TOC anchors for this spine so the parser can insert page breaks at chapter boundaries
   std::vector<std::string> tocAnchors;
   const int startTocIndex = epub->getTocIndexForSpineIndex(spineIndex);
-  if (startTocIndex >= 0) {
+#if LAMPLIGHT
+  // An article that press made lists its sections there too. They run on; only a chapter starts on a new page.
+  const bool sectionsRunOn = lamplight::layoutOn && epub->getSpineItem(0).href.ends_with("opener.xhtml");
+#else
+  constexpr bool sectionsRunOn = false;
+#endif
+  if (startTocIndex >= 0 && !sectionsRunOn) {
     for (int i = startTocIndex; i < epub->getTocItemsCount(); i++) {
       auto entry = epub->getTocItem(i);
       if (entry.spineIndex != spineIndex) break;
@@ -508,6 +515,21 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   ctx->parser->setTextSpacing(spec.characterSpacing, spec.wordSpacingPercent);
   ctx->parser->setParagraphIndentSpaces(spec.paragraphIndentSpaces);
   ctx->parser->setPublisherFonts(spec.publisherFonts);
+#if LAMPLIGHT
+  if (lamplight::layoutOn) {
+    ctxPtr->notes.read(
+        {spineIndex,
+         [this, ctxPtr](const std::string& href) { return epub->resolveHrefToSpineIndex(ctxPtr->contentBase + href); },
+         [this, ctxPtr](const int file, Print& out) {
+           if (file != spineIndex) {
+             epub->readItemContentsToStream(epub->getSpineItem(file).href, out, 4096, true);
+           } else {
+             Storage.readFileToStream(ctxPtr->parsePath.c_str(), out, 4096);
+           }
+         }});
+    ctx->parser->setNotes(&ctxPtr->notes);
+  }
+#endif
   Hyphenator::setPreferredLanguage(epub->getLanguage());
   ComplexShaper::setDocumentLanguage(epub->getLanguage().c_str());
   build_ = std::move(ctx);
@@ -563,7 +585,12 @@ std::optional<uint16_t> Section::findUnindexedAnchor(const std::string& anchor) 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {
   if (!build_ || !build_->parser) return std::nullopt;
   for (const auto& [key, page] : build_->parser->getAnchors()) {
-    if (key == anchor) return page;
+    if (key != anchor) continue;
+#if LAMPLIGHT
+    // What it marks can still move from an unfinished page to the next.
+    if (lamplight::layoutOn && page >= build_->parser->completedPages()) return std::nullopt;
+#endif
+    return page;
   }
   return std::nullopt;
 }

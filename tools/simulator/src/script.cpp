@@ -31,10 +31,11 @@ struct Verb {
   bool textual;  // arguments are words, not numbers
 };
 constexpr Verb VERBS[] = {
-    {"wait", 1, 1, false},  {"tap", 2, 2, false},  {"hold", 3, 3, false},      {"drag", 5, 5, false},
-    {"drag2", 6, 6, false}, {"home", 0, 0, false}, {"home_hold", 0, 1, false}, {"key", 1, 2, true},
-    {"cmd", 1, 99, true},   {"shot", 1, 1, true},  {"sleep", 0, 0, false},     {"wake", 0, 0, false},
-    {"crash", 0, 0, false}, {"idle", 0, 0, false}, {"clock", 1, 1, false},     {"text", 1, 1, true},
+    {"wait", 1, 1, false},    {"tap", 2, 2, false},  {"hold", 3, 3, false},      {"drag", 5, 5, false},
+    {"drag2", 6, 6, false},   {"home", 0, 0, false}, {"home_hold", 0, 1, false}, {"key", 1, 2, true},
+    {"cmd", 1, 99, true},     {"shot", 1, 1, true},  {"sleep", 0, 0, false},     {"wake", 0, 1, true},
+    {"crash", 0, 0, false},   {"idle", 0, 0, false}, {"clock", 1, 1, false},     {"text", 1, 1, true},
+    {"battery", 1, 1, false},
 };
 
 int number(const Line& l, size_t i, int fallback = 0) { return i < l.args.size() ? atoi(l.args[i].c_str()) : fallback; }
@@ -154,6 +155,8 @@ void run(const Line& l) {
     __wrap_panic_abort("crash asked for by the simulator script");
   } else if (v == "clock") {
     moveClock(l);
+  } else if (v == "battery") {
+    machine->batteryPercent = static_cast<uint8_t>(std::clamp(number(l, 0), 0, 100));
   }
 }
 
@@ -220,6 +223,7 @@ bool scriptWhileAsleep() {
     const Line& l = script[machine->line];
     if (l.verb == "wake" || (l.verb == "key" && l.args[0] == "power" && !machine->lineActed)) {
       machine->powerHeldUntilUs = machine->nowUs + (l.verb == "wake" ? 1500 : number(l, 1, 100)) * MS;
+      machine->downHeld = l.verb == "wake" && !l.args.empty() && l.args[0] == "down";
       nextLine();
       return true;
     }
@@ -232,6 +236,8 @@ bool scriptWhileAsleep() {
       text(l);
     } else if (l.verb == "clock") {
       moveClock(l);
+    } else if (l.verb == "battery") {
+      machine->batteryPercent = static_cast<uint8_t>(std::clamp(number(l, 0), 0, 100));
     } else if (l.verb == "crash" || l.verb == "cmd") {
       fail("line " + std::to_string(l.number) + ": " + l.verb + ", but the device is asleep");
     } else if (l.verb != "idle" && !machine->lineActed) {

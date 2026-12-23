@@ -6,6 +6,7 @@
 #include <Crypto.h>
 #include <DeviceSecret.h>
 #include <FsHelpers.h>
+#include <HalFrontlight.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
 #include <HalStorage.h>
@@ -62,6 +63,8 @@
 #include "html/js/epub_optimizerJs.generated.h"
 #include "html/js/jszip_minJs.generated.h"
 #include "html/js/plugin_hostJs.generated.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampNight.h"
 #include "util/BookCacheUtils.h"
 #include "util/DictionaryRegistry.h"
 #include "util/FirmwareIdentity.h"
@@ -1670,6 +1673,19 @@ void CrossPointWebServer::handlePostSettings() {
   }
 
   SETTINGS.saveToFile();
+#if LAMPLIGHT
+  // Lamplight's light follows light.json, not these three. A change here counts as one made by hand.
+  if (lamplight::enabled()) {
+    if (doc["frontlightBrightness"].is<JsonVariant>()) Frontlight.setBrightness(SETTINGS.frontlightBrightness);
+    if (doc["frontlightWarmth"].is<JsonVariant>()) Frontlight.setWarmth(SETTINGS.frontlightWarmth);
+    if (doc["frontlightOn"].is<JsonVariant>()) Frontlight.setOn(SETTINGS.frontlightOn != 0);
+    // With the light off, a level is one for later: nothing that is shown can carry it.
+    if (!Frontlight.isOn() &&
+        (doc["frontlightBrightness"].is<JsonVariant>() || doc["frontlightWarmth"].is<JsonVariant>())) {
+      LAMP_NIGHT.chooseForLater(Frontlight.brightness(), Frontlight.warmth());
+    }
+  }
+#endif
 
   LOG_DBG("WEB", "Applied %d setting(s)", applied);
   server->send(200, "text/plain", String("Applied ") + String(applied) + " setting(s)");

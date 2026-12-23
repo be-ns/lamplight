@@ -1,4 +1,5 @@
 #include <HalStorage.h>
+#include <ReaderFontSizes.h>
 #include <SdCardFontRegistry.h>
 #include <gtest/gtest.h>
 
@@ -141,6 +142,16 @@ TEST_F(SdFontRegistryTest, FilePathReportsTruncation) {
   char tiny[16];
   EXPECT_FALSE(family->filePath(family->files[0], tiny, sizeof(tiny)));
   EXPECT_EQ(tiny[sizeof(tiny) - 1], '\0');
+}
+
+TEST(ReaderFontSizes, LargerSizeCountsTheSizesOfTheFamily) {
+  const std::vector<uint8_t> sizes = {12, 14, 15, 18, 22};
+  EXPECT_EQ(largerPointSize(sizes, 14, 2), 18);
+  EXPECT_EQ(largerPointSize(sizes, 13, 2), 15);  // 13 is shown as 12
+  EXPECT_EQ(largerPointSize(sizes, 18, 2), 22);
+  EXPECT_EQ(largerPointSize(sizes, 22, 2), 22);
+  EXPECT_EQ(largerPointSize(sizes, 15, 0), 15);
+  EXPECT_EQ(largerPointSize({}, 15, 2), 15);
 }
 
 }  // namespace

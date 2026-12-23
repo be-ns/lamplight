@@ -55,6 +55,16 @@ class HalGPIO {
   unsigned long tapDownMs = 0;
   unsigned long tapHoldMs = 0;
   bool tapPressEdge = false;
+  // Synthetic Home key from the serial CMD:HOMEKEY hook: phase 1 = asked for, 2 = down,
+  // 3 = down and already reported as held.
+  static constexpr unsigned long HOME_KEY_LONG_PRESS_MS = 700;  // as in InputManager
+  uint8_t homeKeyPhase = 0;
+  unsigned long homeKeyDownMs = 0;
+  unsigned long homeKeyHoldMs = 0;
+  bool homeKeyPressEdge = false;
+  bool homeKeyTapEdge = false;
+  bool homeKeyLongEdge = false;
+  void updateInjectedHomeKey();
 #endif
 
  public:
@@ -157,6 +167,13 @@ class HalGPIO {
     tapPressEdge = true;
     tapDownMs = millis();
     tapHoldMs = holdMs;
+    return true;
+  }
+  // Serial test hook: the Home key held for holdMs, a tap or a long press as on the glass.
+  bool injectHomeKey(unsigned long holdMs) {
+    if (!hasHomeKey() || homeKeyPhase != 0) return false;
+    homeKeyPhase = 1;
+    homeKeyHoldMs = holdMs;
     return true;
   }
 #endif

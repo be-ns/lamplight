@@ -6,12 +6,14 @@
 
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
 import time
 import unittest
 import zipfile
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -123,6 +125,29 @@ class Fetching(Folder):
                     fetcher.get("https://www.site.example/a")
         self.assertEqual(asked.call_count, 2)
 
+    def test_a_connection_that_breaks_off_is_tried_again_after_a_long_wait(self):
+        server = self.serve({"/a": ("text/html", b"A"), "/b": ("text/html", b"B"), "/c": ("text/html", b"C")})
+        fetcher = self.fetcher(server)
+        fetcher.get(server.url + "/a")
+        ask, broken = fetcher.opener.open, ConnectionResetError(104, "Connection reset by peer")
+        with mock.patch.object(fetch.time, "sleep") as slept:
+            with mock.patch.object(fetcher.opener, "open", side_effect=[broken, ask(server.url + "/b")]):
+                self.assertEqual(fetcher.get(server.url + "/b").body, b"B")
+            self.assertIn(mock.call(fetch.LOST[0]), slept.mock_calls)
+            with mock.patch.object(fetcher.opener, "open", side_effect=broken) as asked:
+                self.assertRaisesRegex(fetch.Stop, "Connection reset", fetcher.get, server.url + "/c")
+            self.assertEqual(asked.call_count, 1 + len(fetch.LOST))
+        self.assertGreaterEqual(min(fetch.LOST), 30)
+
+    def test_an_answer_that_refuses_is_never_tried_again(self):
+        for status in sorted(fetch.REFUSED):
+            server = self.serve({"/a": ("text/html", b"A"), "/b": status})
+            fetcher = self.fetcher(server)
+            fetcher.get(server.url + "/a")
+            self.assertRaises(fetch.Stop, fetcher.get, server.url + "/b")
+            self.assertEqual(server.asked, ["/robots.txt", "/a", "/b"])
+            (self.folder / "cache" / "refused.json").unlink()
+
     def test_requests_are_apart(self):
         self.assertEqual(fetch.PAUSE, 2.0)
         server = self.serve({"/a": ("text/html", b"A"), "/b": ("text/html", b"B")})
@@ -197,7 +222,7 @@ class Site(unittest.TestCase):
         found = magazine.article(page(pages["/issue/the-price-of-a-bridge/"][1].decode(), known.url), known)
         self.assertEqual((found.title, found.standfirst, found.authors, found.published),
                          ("The price of a bridge", known.standfirst, known.authors, "2026-03-05"))
-        self.assertEqual(found.bio, "Ada Quill is a clerk who lives by the river.")
+        self.assertEqual(found.bio, ["Ada Quill is a clerk who lives by the river."])
         text = words.plain(found.text)
         self.assertTrue(text.startswith(fixture.prose(1, 60)[:40]))
         self.assertTrue(text.endswith("The ledger was found in a hat box. ↩"))
@@ -210,6 +235,25 @@ class Site(unittest.TestCase):
         self.assertEqual(found.record.notes, [])
         self.assertEqual(found.words, words.count(text))
 
+    def test_an_article_as_the_site_builds_it(self):
+        """The site's own names for its parts, with invented text."""
+        known = magazine.Listed(magazine.SITE + "/issue/x/", "The price of a bridge", ["Ada Quill", "Tom Rivet"], "", "")
+        found = magazine.article(page(fixture.SITE_ARTICLE, known.url), known)
+        self.assertEqual((found.title, found.standfirst, found.authors, found.published),
+                         ("The price of a bridge", "", known.authors, "2026-10-12"))
+        self.assertEqual(found.bio, ["Ada Quill is a clerk.", "Tom Rivet digs.", "Illustration by Mia Forge."])
+        self.assertEqual([(h.tag, words.plain(h)) for h in found.text.iter("h2", "h3", "h4")],
+                         [("h2", "What it cost"), ("h3", "In lime"), ("h2", "Notes"), ("h2", "Endnotes")])
+        text = words.plain(found.text)
+        built = body.Body(found.text, known.url, Shown(), found.record).markup
+        self.assertRegex(built, r'twice\.<sup><a href="#n1">1</a></sup> .* cold\.</p>')
+        self.assertRegex(re.sub(r"\s+", " ", built), r'<h2>Notes</h2> <ol> <li id="n1"> By <em>two</em> clerks\. </li> '
+                         r"<li> Nobody links here\. </li> </ol> <h2>Endnotes</h2> <ol> <li> Correction: it was three\. </li> </ol>")
+        for left in ("placeholder", "Translate", "print magazine", "Mins", "Listen", "Image", "newsletter"):
+            self.assertNotIn(left, text)
+        self.assertIn("The old pier. The pier. Town archive.", text)
+        self.assertEqual(found.record.notes, [])
+
     def test_nothing_large_is_taken_for_a_box(self):
         text = "".join(f"<p>{fixture.prose(i, 60)}</p>" for i in range(5))
         known = magazine.Listed(magazine.SITE + "/issue/x/", "X", ["A B"], "", "")
@@ -220,7 +264,7 @@ class Site(unittest.TestCase):
         parts = "".join(f"<section><p>{fixture.prose(i, 60)}</p></section>" for i in range(3))
         found = magazine.article(page(f"<main><h1>X</h1>{DAY}{parts}<p>A B is a writer.</p></main>"),
                              magazine.Listed(magazine.SITE + "/issue/x/", "X", ["A B"], "", ""))
-        self.assertEqual(found.bio, "A B is a writer.")
+        self.assertEqual(found.bio, ["A B is a writer."])
         self.assertGreaterEqual(found.words, 180)
         self.assertEqual(words.count(words.plain(found.text)), found.words)
 
@@ -246,6 +290,9 @@ class Shown:
     def code(self, title, address):
         return f"[{title}|{address}]"
 
+    def still(self, title, address, live):
+        return f"[{title}|{address}|{live}]"
+
 
 class Bodies(unittest.TestCase):
     def body(self, markup: str) -> body.Body:
@@ -259,6 +306,23 @@ class Bodies(unittest.TestCase):
                          .markup, f'<p class="first">{long.strip()}</p>\n<p><em>a</em> &lt; <strong>b</strong> c</p>')
         self.assertEqual(self.body("<h2>Head</h2><p>Text<br><br></p>loose <p>x</p>").markup,
                          '<h2>Head</h2>\n<p class="open">Text</p>\n<p>loose</p>\n<p>x</p>')
+
+    def test_the_large_first_letter(self):
+        long = "word " * 40
+        for before in ("<h2>I.</h2>", "<blockquote><p>A line by a friend.</p></blockquote>", '<img src="p.jpg">'):
+            self.assertIn('<p class="first">word', self.body(f"{before}<p>{long}</p>").markup)
+        for start in ("1,961. ", "‘1871 "):  # One large digit would not read as a number.
+            self.assertIn(f'<p class="open">{start}word', self.body(f"<p>{start}{long}</p><p>{long}</p>").markup)
+
+    def test_the_mark_of_a_note_stands_at_its_word(self):
+        mark = '<sup><a href="#a">1</a></sup>'
+        made = self.body(f'<p>First. {mark}Then {mark}, and {mark} {mark} too.</p><ol><li id=a>A note</ol>').markup
+        kept = '<sup><a href="#n1">1</a></sup>'
+        self.assertIn(f"First.{kept} Then{kept}, and{kept} {kept} too.", made)
+
+    def test_a_rule_starts_a_part(self):
+        made = self.body("<p>One</p><hr><p>Two</p><p>Three</p>").markup
+        self.assertTrue(made.endswith('<hr/>\n<p class="open">Two</p>\n<p>Three</p>'), made)
 
     def test_a_picture_splits_its_paragraph(self):
         self.assertEqual(self.body('<h2>H</h2><p><em>a <a href="/big"><img src="p.jpg" alt="P"></a> b</em></p>').markup,
@@ -306,11 +370,17 @@ class Bodies(unittest.TestCase):
             self.assertEqual(self.body(markup).markup, f"[https://site.example/a/{chosen}||]", markup)
         self.assertEqual(self.body('<img src="data:x"><img width="1" src="/dot.gif">').markup, "")
 
+    def test_a_chart_in_a_frame_has_a_picture_of_itself(self):
+        chart = "https://datawrapper.dwcdn.net/a1B2c"
+        for address in (f"{chart}/3/", f"{chart}/", f"{chart}/3/?dark=1"):
+            self.assertEqual(self.body(f'<div><iframe src="{address}" height="400"></iframe></div>').markup,
+                             f"[A chart|{chart}/full.png|{address}]")
+
     def test_players_become_a_title_and_an_address(self):
         self.assertEqual(self.body('<iframe title="T" src="https://www.youtube.com/embed/a-1?start=9"></iframe>').markup,
                          "[T|https://youtu.be/a-1?t=9]")
         self.assertEqual(self.body('<video><source src="/v.mp4"></video>').markup,
-                         "[site.example|https://site.example/v.mp4]")
+                         "[A video|https://site.example/v.mp4]")
 
     def test_tables(self):
         small = self.body("<table><caption>C</caption><tr><th>A<th>B</tr><tr><td rowspan=2>1<td>2</tr><tr><td>3</table>")
@@ -338,6 +408,15 @@ class Pictures(Folder):
             image, turned = self.fitted(fixture.picture(*size))
             self.assertEqual((image.height, turned), (height, sideways), size)
 
+    def test_drawings(self):
+        """They lose their empty margins, get white paper and darker lines, and turn sooner than a photograph."""
+        for size, margin, height, sideways in (((1300, 1000), 0, 551, True), ((1100, 1000), 0, 385, False),
+                                               ((1000, 1000), 300, 416, False), ((1300, 1300), 150, 424, False)):
+            image, turned = self.fitted(fixture.chart(*size, margin))
+            self.assertEqual((image.height, turned), (height, sideways), size)
+            self.assertGreaterEqual(image.getextrema()[1], 254)
+            self.assertAlmostEqual(image.getpixel((212, height // 2)), 152, delta=12)  # It was 190.
+
     def test_the_type_comes_from_the_bytes(self):
         for kind, mode in (("PNG", "RGBA"), ("GIF", "P"), ("WEBP", "RGB"), ("PNG", "1"), ("PNG", "L")):
             self.fitted(fixture.picture(500, 400, kind, "RGB" if mode in ("P", "1", "L") else mode))
@@ -355,6 +434,15 @@ class Pictures(Folder):
     def pages(self, load) -> pictures.Pictures:
         return pictures.Pictures(load, "piece", self.card / ".fonts", self.folder / "redraws")
 
+    def test_a_still_picture_or_a_code(self):
+        good = self.pages(lambda address: fixture.picture(900, 600))
+        self.assertEqual(good.still("A chart", "x/full.png", "x/3/"), '<div><img src="images/01.jpg" alt="A chart"/></div>')
+        lost = self.pages(mock.Mock(side_effect=fetch.Missing("HTTP 404", final=True)))
+        self.assertIn('<h4 class="made">A chart</h4><div><img src="images/01.png" alt="QR code for x/3/"/>',
+                      lost.still("A chart", "x/full.png", "x/3/"))
+        self.assertEqual((good.seen, lost.seen), (1, 1))  # A redraw keeps its number.
+        self.assertEqual(lost.notes, ["no still picture of x/3/: HTTP 404"])
+
     def test_an_unreadable_picture_is_noted_and_its_caption_stays(self):
         for data in (b"", b"<svg/>", fixture.picture(500, 400)[:2000]):
             shown = self.pages(lambda address: data)
@@ -362,6 +450,12 @@ class Pictures(Folder):
             self.assertIn("Picture not available. A pier", markup)
             self.assertIn('<p class="caption">In fog.</p>', markup)
             self.assertEqual((len(shown.notes), shown.files), (1, {}))
+
+    def test_a_missing_picture_does_not_say_its_caption_twice(self):
+        lost = self.pages(mock.Mock(side_effect=fetch.Missing("HTTP 404", final=True)))
+        for alt in ("The pier in fog.", "Picture by A. Lens"):
+            markup = lost.picture("x", alt, "The pier in <em>fog</em>. Picture by A. Lens.")
+            self.assertTrue(markup.startswith('<p class="caption made">Picture not available.</p>'), markup)
 
     def test_a_picture_leaves_room_for_its_caption(self):
         shown = self.pages(lambda address: fixture.picture(1000, 3000))
@@ -380,8 +474,17 @@ class Pictures(Folder):
         self.assertEqual([int(n) for n in carried], [words.count(" ".join(" ".join(row) for row in rows))])
         for data in shown.files.values():
             image = Image.open(io.BytesIO(data))
-            self.assertEqual((image.size, image.mode), ((424, 640), "L"))
+            self.assertEqual((image.size, image.mode), ((424, sheet.HEIGHT - sheet.LINE - 12), "L"))
             self.assertLess(image.getextrema()[0], 50)
+
+    def test_smaller_letters_keep_a_table_on_one_page(self):
+        rows = [["Grain", "Energy cost of milling it for a year", "Cost", "As much as the whole of"]]
+        rows += [[str(n), f"{n * 7},000", f"${n}", "a large country in the north of Europe"] for n in range(6)]
+        shown = self.pages(None)
+        shown.table(rows, True, "")
+        self.assertEqual(len(shown.files), 1)
+        shown.table(rows[:1] + rows[1:] * 4, True, "")  # Too long for a page at any size: large letters again.
+        self.assertGreater(len(shown.files), 3)
 
     def test_a_table_too_large_for_a_picture_becomes_text(self):
         rows = [[f"Name{c}" for c in range(4)], ["key"] + [fixture.prose(c, 200) for c in range(3)]]
@@ -429,31 +532,96 @@ class Pictures(Folder):
 
 
 class Openers(Folder):
-    def stack(self, title: str, room: int = 400) -> list:
-        lines = opener.stack(title, opener.Face(archive.display_font(self.card / ".fonts")), room)
-        self.assertEqual(" ".join(text for text, _ in lines).split(), title.split())
-        return lines
+    LINE = "A longer line about the matter, with a few more words in it. "
 
-    def test_sizes(self):
-        self.assertEqual(self.stack("The price of a bridge"),
-                         [["The", 14], ["price", 34], ["of a", 14], ["bridge", 34]])
-        self.assertEqual(self.stack("Growing cathedrals"), [["Growing", 34], ["cathedrals", 34]])
-        self.assertEqual(self.stack("Constantinople"), [["Constantinople", 25]])
-        self.assertLess(self.stack("Supercalifragilisticexpialidocious")[0][1], 25)
-        self.assertEqual(self.stack("To be or not to be"), [["To be or", 34], ["not to be", 34]])
+    def setUp(self):
+        super().setUp()
+        self.faces = opener.Faces(self.card / ".fonts")
 
-    def test_a_long_title_gets_smaller(self):
-        lines = self.stack("Everything " * 12, 300)
-        self.assertLessEqual(sum(opener.height(points) for _, points in lines), 300)
+    def front(self, title: str, standfirst: str = "Short.", byline: str = "Ada Quill"):
+        front = opener.Opener(title, standfirst, byline, self.faces)
+        self.assertEqual(" ".join(text for text, _ in front.stack).split(), title.split())
+        return front
 
-    def test_the_page_is_full_and_not_more(self):
-        for standfirst in ("Short.", "A longer line about the matter. " * 5):
-            markup = lxml.etree.fromstring(opener.page([["Price", 34]], standfirst, "Ada Quill", "4 minutes"))
-            room = int(markup.get("style").split()[1][:-2])
-            gap = int(markup.find("p[@class='byline']").get("style").split()[1][:-2])
-            used = opener.height(34) + room + gap + -(-len(standfirst) // 30) * 34 + 2 * 34 + 17 + 10
-            self.assertLessEqual(used, sheet.HEIGHT)
-            self.assertGreater(used, sheet.HEIGHT - 60)
+    def markup(self, front):
+        return lxml.etree.fromstring(front.page("Works in Progress", ("4 minutes", "Issue 26"))[0])
+
+    def test_the_title(self):
+        for title, lines in (("The price of a bridge", [["The price", 34], ["of a", 14], ["bridge", 34]]),
+                             ("Growing cathedrals", [["Growing", 34], ["cathedrals", 34]]),
+                             ("Constantinople", [["Constantinople", 25]]),
+                             ("To be or not to be", [["To be or", 34], ["not to be", 34]])):
+            self.assertEqual(self.front(title).stack, lines)
+        self.assertLess(self.front("Supercalifragilisticexpialidocious").stack[0][1], 25)
+        for text, points in self.front("The bridges of the northern kingdoms").stack:
+            self.assertFalse(points > 14 and opener.linking(text.split()[-1]))
+
+    def test_the_lines_of_an_address(self):
+        """The reader would add hyphens to a long address, and then it can't be typed."""
+        for address in ("ledger.example/1871", "archive.ledger.example/the-books-of-the-guild/1871-1872/page_9?folio=12&side=b",
+                        "ledger.example/" + "a1b2" * 40, "ledger.example/caf%C3%A9-and-tar%3Dihub-of-the-northern-harbor"):
+            lines = self.faces.address(address)
+            self.assertEqual("".join(lines), address)
+            self.assertFalse([line for line in lines if line.endswith(("-", "%", "%C", "%3", "."))])
+            for face in (self.faces.text, self.faces.night):
+                self.assertLessEqual(max(face.width(line, opener.BODY) for line in lines), opener.WIDTH)
+        self.assertEqual(len(self.faces.address("ledger.example/1871")), 1)
+
+    def test_positions(self):
+        """Every place that screens.opener gives, or its place on the reader's shorter page."""
+        front = self.front("Growing cathedrals", "Short.")
+        y, places = opener.TOP, []
+        for node in self.markup(front).iter("p", "table"):
+            y += int(re.search(r"margin-top: (\d+)", node.get("style", "margin-top: 0"))[1])
+            name = node.get("class")
+            places.append((name, y))
+            y += {"thick": 6, "thin": 5, "short": 5, "label": 37, "title": 62, "standfirst": 37, "lamp": 128,
+                  "byline": 34, "facts": 50}[name]
+        first = 146 + 45
+        self.assertEqual(places, [
+            ("thick", 44), ("thin", 50), ("label", 82 - 20), ("short", 100), ("title", first - 56),
+            ("title", first + 22 + 45 - 56), ("short", first + 67 + 30), ("standfirst", first + 67 + 76 - 34),
+            ("lamp", 540 - 44 - 64), ("byline", 606 - 32), ("thin", 657), ("facts", 662), ("thick", 713)])
+        self.assertEqual(y, opener.FOOT)
+
+    def test_every_page_is_one_page(self):
+        for title in ("Price", "The price of a bridge", "Everything " * 12, "Supercalifragilisticexpialidocious"):
+            for standfirst in ("", "Short.", self.LINE, self.LINE * 3):
+                for byline in ("", "Ada Quill", "Ada Quill, Mia Forge, Bartholomew Longfellow and Tom Reed"):
+                    with self.subTest(title=title, standfirst=standfirst, byline=byline):
+                        self.assertEqual(opener.foot(self.markup(self.front(title, standfirst, byline)), self.faces),
+                                         opener.FOOT)
+        self.assertTrue(self.front("Price", self.LINE * 9).standfirst.endswith("…"))
+        with self.assertRaisesRegex(ValueError, "too long for one page"):
+            self.front("Everything " * 40)
+
+    def test_a_long_standfirst_takes_the_room_of_the_lamp_and_the_rule(self):
+        sizes = [self.markup(self.front("Growing cathedrals", "letters " * n)) for n in (3, 12, 24)]
+        self.assertEqual([page.xpath("string(.//img/../@class)") for page in sizes], ["lamp", "little", ""])
+        self.assertEqual([len(page.findall(".//p[@class='short']")) for page in sizes], [2, 2, 1])
+
+    def test_lines_that_only_just_fit_are_broken_by_hand(self):
+        close = "n" * 12 + " " + "n" * 12  # 25 boxes of 17 pixels: one more than the page has.
+        self.assertEqual(self.faces.italic.width(close, 16), 425)
+        self.assertEqual(self.faces.italic.set("Short.", 16), ["Short."])
+        self.assertEqual(self.faces.italic.set(close, 16), close.split())
+        page = self.markup(self.front("Price", close))
+        self.assertEqual(len(page.findall(".//p[@class='standfirst']/br")), 1)
+
+    def test_the_two_facts_are_as_wide(self):
+        one, two = self.front("Price")._even(("23 minutes", "Notes"))
+        self.assertEqual((one, two.strip()), ("23 minutes", "Notes"))
+        self.assertLess(abs(self.faces.italic.width(one, 13) - self.faces.italic.width(two, 13)), 20)
+
+    def test_facts_on_two_lines_make_the_page_too_tall(self):
+        def foot(label: str) -> int:
+            page = self.front("Price").page("Works in Progress", ("4 minutes", label))[0]
+            return opener.foot(lxml.etree.fromstring(page), self.faces)
+
+        self.assertEqual(foot("More notes"), opener.FOOT)
+        self.assertGreater(foot("Notes on progress, second list"), opener.FOOT)
+        for _, _, label in magazine.COLLECTIONS.values():  # The widest that fits in the reader's own font.
+            self.assertLessEqual(len(label), len("Notes on progress"))
 
 
 class Sheets(unittest.TestCase):
@@ -496,18 +664,26 @@ class Magazine(Press):
             parts = {name: book.read(name) for name in book.namelist()}
         text = parts["text.xhtml"].decode()
         self.assertIn('<p class="first">', text)
-        self.assertIn('<h2>What the masons knew</h2>\n<p class="open">', text)
+        self.assertIn('<h2 id="s1">What the masons knew</h2>\n<p class="open">', text)
         self.assertIn('<a href="#n1">1</a>', text)
         self.assertIn("The north pier in fog. Picture by A. Lens", text)
         self.assertIn('class="made">A tour of the pier</h4>', text)
         self.assertNotIn("Your browser", text)
         self.assertEqual(parts["sources.xhtml"].decode().count('class="source"'), 2)
-        self.assertIn("ledger.example/lime?year=1871", parts["sources.xhtml"].decode())
+        nav = lxml.etree.fromstring(parts["nav.xhtml"])
+        page = lxml.etree.fromstring(parts["text.xhtml"])
+        self.assertEqual([a.text for a in nav.iterfind(".//{*}ol//{*}ol//{*}a")], ["What the masons knew"])
+        for link in nav.iterfind(".//{*}ol//{*}ol//{*}a"):
+            name, _, given = link.get("href").partition("#")
+            self.assertEqual(name, "text.xhtml")
+            self.assertEqual(words.plain(page.xpath(f"//*[@id='{given}']")[0]), link.text)
+        self.assertIn("ledger.example/lime?year=1871", parts["sources.xhtml"].decode().replace("<br/>", ""))
         last = words.plain(lxml.etree.fromstring(parts["end.xhtml"]))
-        for part in ("Ada Quill is a clerk", "By Ada Quill and Tom Rivet", "5 March 2026", "/issue/the-price-of-a-bridge/"):
+        self.assertIn("/issue/the-price-of-a-bridge/", parts["end.xhtml"].decode().replace("<br/>", ""))
+        for part in ("Ada Quill is a clerk", "By Ada Quill and Tom Rivet", "5 March 2026"):
             self.assertIn(part, last)
         self.assertLess(len(parts["fonts/Display-Regular.ttf"]), 20000)
-        self.assertEqual(sum(name.startswith("images/") for name in parts), 5)
+        self.assertEqual(sum(name.startswith("images/0") for name in parts), 5)
 
     def test_the_order_of_requests(self):
         self.run_press()
@@ -733,6 +909,7 @@ class Checks(Folder):
             "which is not there": self.replace("idea.xhtml", "<h2>", '<h2><a href="#x">1</a>'),
             "extra.txt is not both": lambda parts: parts.update({"extra.txt": b""}),
             "not the opener": self.replace("opener.xhtml", 'class="opener"', 'class="other"'),
+            "pixels too tall": self.replace("opener.xhtml", 'class="standfirst" style="margin-top: ', 'class="standfirst" style="margin-top: 7'),
             "the first file": lambda parts: parts.update(mimetype=parts.pop("mimetype")),
             "the idea has": self.replace("idea.xhtml", "</p>", " word" * 10 + "</p>"),
         }
@@ -768,6 +945,22 @@ class Checks(Folder):
         self.finds("stray.epub is in no catalog")
         (self.catalog / "index.json").write_text("[]")
         self.finds("index.json can't be read")
+
+
+class Contents(unittest.TestCase):
+    def headings(self, markup: str, name: str = "text"):
+        book, found = epub.with_sections(epub.Book("T", [], "", "", "", "", [(name, "Article", markup)]))
+        return book.pages[0][2], found
+
+    def test_every_heading_of_an_article_gets_an_id(self):
+        markup, found = self.headings("<h2>One <em>rope</em></h2><p>x</p><h2 id=\"n1\">Two &amp; three</h2><h3>Four</h3>")
+        self.assertEqual(found, {"text": [("s1", "One rope"), ("n1", "Two &amp; three")]})
+        self.assertIn('<h2 id="s1">One <em>rope</em></h2>', markup)
+        self.assertIn('<h2 id="n1">Two &amp; three</h2><h3>Four</h3>', markup)
+
+    def test_other_pages_stay_as_they_are(self):
+        markup, found = self.headings("<h2>Sources</h2>", "sources")
+        self.assertEqual((markup, found), ("<h2>Sources</h2>", {}))
 
 
 class Lessons(Folder):
@@ -808,8 +1001,8 @@ class Lessons(Folder):
     def test_a_lesson_keeps_its_number_and_day(self):
         lesson.build(EXAMPLE, self.card)
         lesson.build(self.lesson(lambda t: t.replace("Why ice floats", "Why ice sinks")), self.card)
-        with mock.patch.object(lesson, "date") as day:
-            day.today.return_value.isoformat.return_value = "2030-01-01"
+        with mock.patch.object(lesson, "date", wraps=date) as day:
+            day.today.return_value = date(2030, 1, 1)
             path = lesson.build(self.lesson(lambda t: t.replace("keeps the fish", "keeps all the fish")), self.card)
         self.assertEqual(path.name, "01 Why ice floats.epub")
         pieces = json.loads((self.card / "Lessons" / ".catalog" / "all.json").read_text())["pieces"]

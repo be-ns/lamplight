@@ -48,6 +48,7 @@ struct Machine {
   bool lineActed;
   uint64_t lineUntilUs;
   uint64_t powerHeldUntilUs;  // Power pressed across a boot (wake)
+  bool downHeld;              // the Down key with it (wake down)
   uint32_t failures;
 
   // Clock chip (BM8563): seconds since 1970 = rtcBase + now.
@@ -60,6 +61,7 @@ struct Machine {
   uint8_t rtcNoinit[RTC_MEMORY_MAX];
   uint8_t rtcData[RTC_MEMORY_MAX];
   uint8_t gauge[0x60];  // battery gauge registers, powered by the cell itself
+  uint8_t batteryPercent;
 
   Panel panel;
   char shownText[SHOWN_TEXT_MAX];  // the text on the glass, one JSON object a line

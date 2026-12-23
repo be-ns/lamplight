@@ -13,7 +13,11 @@
 #include <algorithm>
 #include <iterator>
 
+#include "LetterFit.h"
 #include "ShapingTokens.h"
+#if LAMPLIGHT
+#include <Epub/LampLayout.h>
+#endif
 
 namespace {
 
@@ -469,7 +473,15 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
   // below so only the renderer rounds advance + kerning to whole pixels.
   const uint32_t size26_6 = f.owner->size26_6_;
   freeink::font::FtFont::GlyphMetrics gm;
+  int fitShift = 0;
+#if LAMPLIGHT
+  // Shaped glyphs join by exact offsets, so only plain letters are moved. With Lamplight off, none are.
+  const bool haveMetrics = !lamplight::layoutOn || shaping::isGlyphToken(cp)
+                               ? f.ft->metricsGlyph26_6(gid, size26_6, gm)
+                               : letterfit::measure(*f.ft, gid, size26_6, gm, fitShift);
+#else
   const bool haveMetrics = f.ft->metricsGlyph26_6(gid, size26_6, gm);
+#endif
   const freeink::font::GlyphBitmap* g = f.ft->rasterizeGlyph26_6(gid, size26_6);
   if (glyphLoadFailed_ && (!haveMetrics || !g)) {
     glyphLoadFailed_->store(true, std::memory_order_relaxed);
@@ -585,7 +597,7 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     }
     eg.width = static_cast<uint8_t>(g->width);
     eg.height = static_cast<uint8_t>(g->height);
-    eg.left = g->xoff;
+    eg.left = static_cast<int16_t>(g->xoff + fitShift);
     // FreeInkFont's yoff is negative-above (top offset from baseline); CrossPoint's
     // EpdGlyph.top is positive-above (renderer computes screen Y = cursorY - top,
     // matching the .cpfont converter's top = FreeType bitmap_top). Flip the sign.

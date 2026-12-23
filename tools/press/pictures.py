@@ -15,8 +15,11 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .fetch import Missing
 from .sheet import HEIGHT, LINE, PICTURE_HEIGHT, WIDTH
-from .words import SIGNS, count
+from .words import SIGNS, bare, count
 
+# How many times as wide as high a picture is when it goes on its side. A drawing goes sooner, because the letters in
+# it are only 6 pixels high on the width of the page.
+PHOTO_TURNS, DRAWING_TURNS = 1.6, 1.2
 CAPTION_LETTERS = 30  # A safe number of italic letters on one caption line.
 READABLE = range(26, 15, -2)  # Letter sizes tried for a table picture, in pixels.
 AXIS_SHARE = 0.03
@@ -43,13 +46,16 @@ def fit(data: bytes, tall: int = PICTURE_HEIGHT) -> tuple[bytes, bool]:
         paper = Image.new("RGBA", picture.size, "white")
         picture = Image.alpha_composite(paper, picture.convert("RGBA"))
     picture = picture.convert("L")
-    turned = picture.width > 1.6 * picture.height and picture.width > WIDTH
+    drawn = is_drawing(picture)
+    if drawn:
+        picture = inked(picture)
+    turned = picture.width > (DRAWING_TURNS if drawn else PHOTO_TURNS) * picture.height and picture.width > WIDTH
     room = (tall, WIDTH) if turned else (WIDTH, tall)
     scale = min(room[0] / picture.width, room[1] / picture.height, 1)
     size = [max(1, round(side * scale)) for side in picture.size]
     picture = picture.resize(size, Image.Resampling.LANCZOS)
     dark, light = picture.getextrema()
-    if light - dark > 24:  # A nearly flat picture has no contrast to stretch, only noise.
+    if light - dark > 24 and not drawn:  # A nearly flat picture has no contrast to stretch, only noise.
         picture = ImageOps.autocontrast(picture, cutoff=0.5)
     picture = picture.filter(ImageFilter.UnsharpMask(radius=1, percent=60, threshold=2))
     if turned:
@@ -58,6 +64,28 @@ def fit(data: bytes, tall: int = PICTURE_HEIGHT) -> tuple[bytes, bool]:
     # The firmware shows a progressive JPEG at an eighth of its size, so this must stay baseline.
     on_page(picture).save(out, "JPEG", quality=85, progressive=False)
     return out.getvalue(), turned
+
+
+def is_drawing(picture: Image.Image) -> bool:
+    """Whether it is a chart, a map or a diagram: much of it is one light shade, the paper."""
+    shades = picture.histogram()
+    paper = shades.index(max(shades))
+    return paper >= 200 and sum(shades[paper - 3:paper + 4]) > 0.4 * picture.width * picture.height
+
+
+def inked(picture: Image.Image) -> Image.Image:
+    """A drawing with white paper, darker lines and no empty edges.
+
+    Light gray and colored letters would nearly go when the panel turns them into dots.
+    """
+    shades = picture.histogram()
+    paper = shades.index(max(shades)) - 3
+    picture = picture.point([min(255, round(255 * (shade / paper) ** 2)) for shade in range(256)])
+    box = picture.point(lambda shade: 255 if shade < 230 else 0).getbbox()
+    if box is None:
+        return picture
+    left, top, right, bottom = box
+    return picture.crop((max(0, left - 8), max(0, top - 8), min(picture.width, right + 8), min(picture.height, bottom + 8)))
 
 
 def on_page(picture: Image.Image) -> Image.Image:
@@ -89,11 +117,15 @@ def qr(text: str) -> bytes:
     return png(on_page(code.resize((side * scale, side * scale), Image.Resampling.NEAREST)))
 
 
-def table(rows: list[list[str]], header: bool, regular: Path, bold: Path) -> list[bytes] | None:
-    """A wide table as one or more pictures on their side, or None when it can't be made readable."""
+def table(rows: list[list[str]], header: bool, regular: Path, bold: Path,
+          long: int = PICTURE_HEIGHT) -> list[bytes] | None:
+    """A wide table as one or more pictures on their side, or None when it can't be made readable.
+
+    The letters are as large as they can be for one page, or for the width of the table if it needs more pages.
+    """
     rows = [[cell.translate(SIGNS) for cell in row] for row in rows]
-    long, gap = PICTURE_HEIGHT, 14
-    columns = len(rows[0])
+    gap, columns = 14, len(rows[0])
+    best = None
     for size in READABLE:
         plain, strong = (ImageFont.truetype(str(font), size) for font in (regular, bold))
         faces = [strong if header and i == 0 else plain for i in range(len(rows))]
@@ -109,10 +141,14 @@ def table(rows: list[list[str]], header: bool, regular: Path, bold: Path) -> lis
         cells = [[wrap(cell, face, width + 1) for cell, width in zip(row, widths)] for face, row in zip(faces, rows)]
         heights = [max(len(cell) for cell in row) * step + 8 for row in cells]
         top = heights[0] + 2 if header else 0
-        if top + max(heights[header:], default=0) <= WIDTH:
+        whole = top + sum(heights[header:]) <= WIDTH
+        if whole or best is None and top + max(heights[header:], default=0) <= WIDTH:
+            best = faces, widths, step, cells, heights, top
+        if whole:
             break
-    else:
+    if best is None:
         return None
+    faces, widths, step, cells, heights, top = best
     numbers = [all(not row[c] or row[c][0] in "0123456789-–−+£$€~<>" for row in rows[header:]) for c in range(columns)]
 
     def draw(lines: list[int]) -> bytes:
@@ -214,14 +250,12 @@ class Pictures:
         """`caption` is markup, here and in the other methods."""
         self.seen += 1
         name = f"{self.name}-{self.seen}"
-        lines = math.ceil(len(re.sub("<[^>]*>", "", caption)) / CAPTION_LETTERS)
-        room = HEIGHT - lines * LINE - 12  # The caption stays on the picture's page if that costs little.
         try:
             data = self.load(address)
         except Missing as error:
             return self._lost(name, str(error), alt, caption)
         try:
-            data, turned = fit(data, min(PICTURE_HEIGHT, room) if room >= 480 else PICTURE_HEIGHT)
+            data, turned = fit(data, room_over(caption))
         except Exception:  # A damaged file can make Pillow raise nearly anything.
             return self._lost(name, "press can't read this kind of picture", alt, caption)
         shown = self._img("jpg", data, alt) + captioned(caption)
@@ -232,6 +266,16 @@ class Pictures:
             return (plate(self._img("png", drawing, alt) + made("Redrawn. Next page: the original.")) + plate(shown))
         return plate(shown) if turned else shown
 
+    def still(self, title: str, address: str, live: str) -> str:
+        """A picture of something that moves on the page, or a code for it if there is no picture."""
+        try:
+            self.load(address)
+        except Missing as error:
+            self.seen += 1
+            self.notes.append(f"no still picture of {live}: {error}")
+            return self.code(title, live)
+        return self.picture(address, title, "")
+
     def missing(self, reason: str, alt: str, caption: str) -> str:
         """A picture that press knows it can't show."""
         self.seen += 1
@@ -239,13 +283,16 @@ class Pictures:
 
     def _lost(self, name: str, reason: str, alt: str, caption: str) -> str:
         self.notes.append(f"picture {name} left out: {reason}")
+        if " ".join(bare(alt)) in " ".join(bare(re.sub("<[^>]*>", "", caption))):
+            alt = ""  # The caption says it already.
         return made(f"Picture not available. {alt}".strip()) + captioned(caption)
 
     def table(self, rows: list[list[str]], header: bool, caption: str) -> str:
         """A table too wide for the page: pictures on their side, or one paragraph a cell."""
         text = " ".join(" ".join(row) for row in rows)
         words, strange = count(text), lacking(text, self.body_font)
-        pages = None if strange else table(rows, header, self.body_font, self.body_font.with_stem("LamplightDay-Bold"))
+        bold = self.body_font.with_stem("LamplightDay-Bold")
+        pages = None if strange else table(rows, header, self.body_font, bold, room_over(caption))
         if pages is None:
             self.notes.append(f"a table with {strange}, which the font doesn't have, was set as text" if strange
                               else "a table too large for a picture was set as text")
@@ -272,6 +319,13 @@ class Pictures:
         self.files[name] = data
         carried = f' data-words="{words}"' if words else ""
         return f'<div><img src="{name}" alt="{escape(alt)}"{carried}/></div>'
+
+
+def room_over(caption: str) -> int:
+    """How high a picture can be. The caption stays on the picture's page if that costs little."""
+    lines = math.ceil(len(re.sub("<[^>]*>", "", caption)) / CAPTION_LETTERS)
+    room = HEIGHT - lines * LINE - 12
+    return min(PICTURE_HEIGHT, room) if room >= 480 else PICTURE_HEIGHT
 
 
 def plate(markup: str) -> str:

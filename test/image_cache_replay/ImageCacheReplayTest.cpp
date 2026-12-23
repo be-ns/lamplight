@@ -210,4 +210,27 @@ TEST_F(ImageCacheReplayTest, StreamedReadsEndOnFramebufferByteBoundaries) {
     }
   }
 }
+
+TEST_F(ImageCacheReplayTest, PageFindsItsPictureInTheFolderOfAMovedBook) {
+  const auto level = [](int x, int y) { return (x + y) & 3; };
+  HalFile page;
+  ASSERT_TRUE(Storage.openFileForWrite("TEST", "page", page));
+  ImageBlock("/old/img_3_0.png", "pictures/lamp.png", WIDTH, HEIGHT).serialize(page);
+  page.close();
+  FileTest::files["/new/img_3_0.pxc"] = expectedCache(level);
+  const auto readBack = [] {
+    HalFile saved;
+    EXPECT_TRUE(Storage.openFileForRead("TEST", "page", saved));
+    return ImageBlock::deserialize(saved);
+  };
+
+  EXPECT_FALSE(readBack()->hasValidCache());
+  ImageBlock::setExtractor(nullptr, nullptr, "/new");
+  const auto block = readBack();
+  ImageBlock::setExtractor(nullptr, nullptr);
+  EXPECT_TRUE(block->hasValidCache());
+  block->render(renderer, config.x, config.y);
+  EXPECT_EQ(frame, expectedFrame(level));
+  EXPECT_EQ(renderer.placeholders, 0u);
+}
 }  // namespace

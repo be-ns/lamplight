@@ -3,14 +3,15 @@
 import io
 import struct
 import unittest
+import zipfile
 from unittest import mock
 
 import lxml.html
 from PIL import Image
 
 import press_fixture as fixture
-from press_cases import Folder, Press
-from press import body, epub, fetch, files, magazine, pictures, words
+from press_cases import BRIDGE, Folder, Press
+from press import body, check, epub, fetch, files, magazine, pictures, words
 from press.record import Record
 
 
@@ -32,8 +33,29 @@ class Whole(Press):
                   + '<section id="sharing-the-land"><h2>Sharing the land</h2><p>All of it stays.</p></section>'
                   + text(3, 4))
         for heading in ("The social cost of housing", "The bio lab that changed the world", "Sharing the land"):
-            self.assertIn(f"<h2>{heading}</h2>", self.text())
+            self.assertIn(f"{heading}</h2>", self.text())
         self.assertIn("All of it stays.", self.text())
+
+    def test_short_lines_in_bold_are_headings(self):
+        entry = self.only(text(4) + "<p><strong>Pilot plants</strong></p>" + text(4, 2)
+                          + "<p><b>Who</b><b> pays?</b></p>" + text(3, 3))
+        self.assertIn("Pilot plants</h2>", self.text())
+        self.assertIn("Who pays?</h2>", self.text())
+        self.assertIn("a line in bold is set as a heading: Pilot plants", entry["notes"])
+
+    def test_other_lines_in_bold_stay_as_they_are(self):
+        for markup in ("<h2>A temple</h2><p><b>London</b></p>" + text(1, 5),
+                       text(1, 5) + "<p><b>London</b></p><p><b>Built in 1992</b></p>" + text(1, 6),
+                       text(1, 5) + "<p><b>Do not breathe it in.</b></p>" + text(1, 6),
+                       text(1, 5) + "<p><b>Who pays?</b></p>" + text(1, 6) + f"<p><b>{'What of the others ' * 5}?</b></p>"
+                       + text(1, 7)):
+            entry = self.only(text(4) + markup + text(4, 2))
+            self.assertIn("<strong>", self.text())
+            self.assertEqual([note for note in entry["notes"] if "bold" in note], [])
+
+    def test_a_description_with_signs_written_twice(self):
+        self.only(text(8) + '<img src="/uploads/pier.jpg" alt="Rope &amp;amp; tar.&amp;nbsp;">')
+        self.assertIn('alt="Rope &amp; tar."', self.text())
 
     def test_notes_and_references_after_the_text_box(self):
         links = "".join(f'<li><a href="https://l.example/{i}">Smith {1900 + i}, The ledger</a></li>' for i in range(8))
@@ -44,6 +66,20 @@ class Whole(Press):
         self.assertIn('<li id="n1">Ledger of 1871, folio nine.</li>', self.text().replace("\n", ""))
         self.assertEqual(self.text().count("The ledger</li>") + self.text().count("The ledger\n</li>"), 8)
         self.assertIn("kept, beside the main text: Ledger of 1871, folio nine.", entry["notes"])
+
+    def test_the_check_reads_the_whole_address_on_the_last_page(self):
+        self.only(text(8))
+        path, parts = self.card / self.report()[BRIDGE]["file"], self.book()
+        last = parts["end.xhtml"].decode()
+        address = f"{magazine.SITE}/issue/{BRIDGE}/"
+        self.assertIn(address, last.replace("<br/>", ""))
+        self.assertIn("bridge", last.rpartition("/issue/")[2])
+        head, _, tail = last.rpartition("bridge")
+        parts["end.xhtml"] = f"{head}ferry{tail}".encode()
+        with zipfile.ZipFile(path, "w") as book:
+            for name, data in parts.items():
+                book.writestr(name, data)
+        self.assertTrue(any("doesn't name the author, date and address" in line for line in check.check(self.card)))
 
     def test_a_picture_above_the_text_box(self):
         self.only(text(12), change=lambda page: page.replace(
@@ -302,6 +338,7 @@ class Pictures(Folder):
         self.assertNotEqual(yes, self.table("✗")[0])
         self.assertEqual(yes, self.table("√")[0])
         self.assertEqual(notes, ["✓ is set as √, because the reader's fonts don't have it"])
+        self.assertEqual("CO₃⁻² ɑ ḵ 2⅙".translate(words.SIGNS), "CO₃¯² α k 2¹⁄₆")
 
     def test_a_sign_that_the_font_lacks(self):
         data, notes = self.table("★")

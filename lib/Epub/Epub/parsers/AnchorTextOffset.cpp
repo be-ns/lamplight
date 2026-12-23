@@ -7,6 +7,7 @@
 
 #include <cstring>
 
+#include "Epub/LampLayout.h"
 #include "Epub/VisibleTextUtils.h"
 
 namespace {
@@ -44,7 +45,10 @@ void XMLCALL onText(void* userData, const XML_Char* text, const int len) {
   while (ptr < end) {
     // A page starts at its first drawn character, so skipped text would resolve to the page before.
     const uint32_t cp = utf8NextCodepoint(&ptr);
-    const bool drawn = cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n' && cp != 0xFEFF;
+    bool drawn = cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n' && cp != 0xFEFF;
+#if LAMPLIGHT
+    drawn = drawn && !(lamplight::layoutOn && lamplight::drawsNothing(cp));
+#endif
     if (f.anchorSeen && drawn) {
       f.done = true;
       XML_StopParser(f.parser, XML_FALSE);

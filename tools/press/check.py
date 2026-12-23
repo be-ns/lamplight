@@ -17,7 +17,7 @@ import lxml.etree
 from fontTools.ttLib import TTFont
 from PIL import Image
 
-from . import catalog, epub, sheet
+from . import catalog, epub, opener, sheet
 from .archive import REPORT
 from .body import words_in
 from .files import in_order
@@ -35,8 +35,12 @@ def check(card: Path) -> list[str]:
     if not sources:
         return [f"no catalog in {card}"]
     found = _fonts(card / ".fonts")
+    try:
+        faces = opener.Faces(card / ".fonts")
+    except OSError as error:
+        return found + [f"the fonts can't be read: {error}"]
     for source in sources:
-        found += _source(source)
+        found += _source(source, faces)
     return found + _report(card)
 
 
@@ -82,7 +86,7 @@ def _fields(item, expected: dict, name: str) -> list[str]:
     return [f"{name}: {key} is not a {kind.__name__}" for key, kind in expected.items() if type(item[key]) is not kind]
 
 
-def _source(source: Path) -> list[str]:
+def _source(source: Path, faces: opener.Faces) -> list[str]:
     found: list[str] = []
     index = _load(source / ".catalog" / "index.json", "issues", found)
     issues, listed, total = index.get("issues", []), {source / ".catalog" / "index.json"}, 0
@@ -120,7 +124,7 @@ def _source(source: Path) -> list[str]:
         for piece in pieces:
             path = folder / piece["file"]
             listed.add(path)
-            found += [f"{key}, {path.name}: {line}" for line in _piece(path, piece, issue["kind"])]
+            found += [f"{key}, {path.name}: {line}" for line in _piece(path, piece, issue["kind"], faces)]
     numbers = [int(issue["key"]) for issue in issues if isinstance(issue, dict) and issue.get("kind") == "issue"
                and str(issue.get("key")).isdigit()]
     if numbers != sorted(numbers, reverse=True):
@@ -132,7 +136,7 @@ def _source(source: Path) -> list[str]:
     return [f"{source.name}: {line}" for line in found + [f"{path.name} is in no catalog" for path in extra]]
 
 
-def _piece(path: Path, piece: dict, kind: str) -> list[str]:
+def _piece(path: Path, piece: dict, kind: str, faces: opener.Faces) -> list[str]:
     found = []
     name = piece["file"]
     if not re.fullmatch(r"[A-Za-z0-9 ]+\.epub", name) or len(name) > NAME_LIMIT:
@@ -155,12 +159,12 @@ def _piece(path: Path, piece: dict, kind: str) -> list[str]:
     if not piece["published"]:
         found.append("it has no date of publication")
     try:
-        return found + _epub(path, piece, kind)
+        return found + _epub(path, piece, kind, faces)
     except Exception as error:
         return found + [f"the EPUB can't be read: {error!r}"]
 
 
-def _epub(path: Path, piece: dict, kind: str) -> list[str]:
+def _epub(path: Path, piece: dict, kind: str, faces: opener.Faces) -> list[str]:
     """The EPUB's structure, styles, links, pictures and words. KeyError means a file is missing in it."""
     found = []
     with zipfile.ZipFile(path) as book:
@@ -184,7 +188,7 @@ def _epub(path: Path, piece: dict, kind: str) -> list[str]:
              for ref in package.iter("{*}itemref")}
     nav = next(item.get("href") for item in items.values() if item.get("properties") == "nav")
     contents = lxml.etree.fromstring(parts[nav])
-    if [link.get("href") for link in contents.iter("{*}a")] != list(pages):
+    if [link.get("href") for link in contents.iter("{*}a") if "#" not in link.get("href")] != list(pages):
         found.append("the table of contents doesn't list the pages")
     found += _links({**pages, nav: contents}, parts)
     for name, data in parts.items():
@@ -194,10 +198,13 @@ def _epub(path: Path, piece: dict, kind: str) -> list[str]:
         if name.endswith(".ttf"):
             found += [f"{name}: {line}" for line in _font(data)]
         if splitext(name)[1] in FORMATS:
-            found += [f"{name}: {line}" for line in _picture(data, FORMATS[splitext(name)[1]])]
+            found += [f"{name}: {line}" for line in _picture(data, FORMATS[splitext(name)[1]])
+                      if name != opener.LAMP_FILE]
     order = list(pages)
     if order[0] != "opener.xhtml" or not pages[order[0]].xpath("//*[@class='opener']"):
         found.append("the first page is not the opener")
+    elif (foot := opener.foot(pages[order[0]], faces)) > opener.FOOT:
+        found.append(f"the opener is {foot - opener.FOOT} pixels too tall for one page")
     if kind == "lessons":
         words = sum(words_in(page) for name, page in list(pages.items())[1:] if name != "sources.xhtml")
         found += _lesson(pages)
@@ -206,7 +213,8 @@ def _epub(path: Path, piece: dict, kind: str) -> list[str]:
         last = plain(pages[order[-1]])
         address = package.xpath("string(//*[local-name()='source'])")
         year = piece["published"][:4]
-        if piece["author"] not in last or not address or address not in last or year not in last:
+        whole = "".join(pages[order[-1]].itertext())  # The address can take more than one line.
+        if piece["author"] not in last or not address or address not in whole or year not in last:
             found.append("the last page doesn't name the author, date and address")
     if not within(words, piece["words"]):
         found.append(f"the EPUB has {words} words, the catalog says {piece['words']}")

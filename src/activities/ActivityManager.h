@@ -125,6 +125,12 @@ class ActivityManager {
   // Screens where the Home key means Night, painted or not: a tap while a book loads must not leave it.
   bool isNightLightScreen() const;
   bool isCrashReport() const;
+  // Lets the current screen follow the light in the other ink.
+  void inkChanged();
+  // The first evening with Night: which light is the lowest one to read by?
+  void askLowestLight();
+  // The first start asks about gray letters, over Home or the book.
+  void askGrayLetters();
 #endif
   uint32_t visit() const { return screenVisit; }
   bool remoteTurn(bool forward, bool chapter);

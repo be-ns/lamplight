@@ -7,8 +7,9 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
-#include <string>
 #include <vector>
+
+#include "test/ScopedTempDir.h"
 
 #if USE_SIMD_S3_PIE
 namespace Rgb24Model {
@@ -63,9 +64,9 @@ std::vector<uint8_t> image(int bits, int width, int height, bool topDown) {
 
 class BitmapBgrRowTest : public ::testing::Test {
  protected:
-  std::filesystem::path path =
-      std::filesystem::temp_directory_path() / (std::string("crosspoint-bgr-bmp-") + BMP_ROW_TEST_VARIANT + "-" +
-                                                ::testing::UnitTest::GetInstance()->current_test_info()->name());
+  // Its own directory: two test runs at once must not write into each other's file.
+  const ScopedTempDir directory;
+  const std::filesystem::path path = directory.path() / "image.bmp";
   HalFile file;
 
   void save(const std::vector<uint8_t>& bytes) {
@@ -76,10 +77,7 @@ class BitmapBgrRowTest : public ::testing::Test {
     ASSERT_TRUE(file.open(path.c_str(), "rb"));
   }
 
-  void TearDown() override {
-    file.close();
-    std::filesystem::remove(path);
-  }
+  void TearDown() override { file.close(); }
 
   void check(int bits, int width, bool topDown, bool dithering, bool originalThresholds, int phase) {
     constexpr int HEIGHT = 5;

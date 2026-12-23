@@ -33,20 +33,28 @@ std::vector<Break> paragraph(const std::vector<int>& words, const bool hyphens) 
   return out;
 }
 
-float total(const std::vector<Break>& breaks, const std::vector<uint16_t>& chosen, const int width) {
-  float sum = 0;
+// The rules once more, written the plain way.
+totalfit::Cost total(const std::vector<Break>& breaks, const std::vector<uint16_t>& chosen,
+                     const totalfit::Column& column) {
+  totalfit::Cost sum = 0;
   size_t from = 0;
   int run = 0;
+  int line = 0;
   for (const uint16_t b : chosen) {
     const bool last = b + 1u == breaks.size();
-    sum += totalfit::lineCost(breaks[b].end - breaks[from].start, width, breaks[b].gapsEnd - breaks[from].gapsStart,
-                              GIVE, breaks[b].hyphen, last);
+    const int width = line == 0 ? column.first : line < column.capLines ? column.capWidth : column.width;
+    if (breaks[b].end <= breaks[from].start) return totalfit::IMPOSSIBLE;
+    const auto cost = totalfit::lineCost(breaks[b].end - breaks[from].start, width,
+                                         breaks[b].gapsEnd - breaks[from].gapsStart, GIVE, breaks[b].hyphen, last);
+    if (cost >= totalfit::IMPOSSIBLE) return cost;
+    sum += cost;
     run = breaks[b].hyphen ? run + 1 : 0;
-    if (run > 2) return INFINITY;
+    if (run > 2) return totalfit::IMPOSSIBLE;
     if (run == 2) sum += totalfit::DOUBLE_HYPHEN_COST;
     if (last && breaks[from].offset && breaks[from].word + 1 == breaks[b].word)
       sum += totalfit::SPLIT_WORD_LAST_LINE_COST;
     from = b;
+    ++line;
   }
   return sum;
 }
@@ -61,54 +69,55 @@ std::vector<int> randomWords(std::mt19937& random, const size_t count) {
 
 TEST(TotalFit, OneShortLineIsLeftAlone) {
   const auto breaks = paragraph({40, 40, 40}, false);
-  EXPECT_EQ(totalfit::choose(breaks, 424, 424, GIVE), (std::vector<uint16_t>{3}));
+  EXPECT_EQ(totalfit::choose(breaks, {424, 424}, GIVE), (std::vector<uint16_t>{3}));
 }
 
 TEST(TotalFit, WordWiderThanTheLineGivesUp) {
-  EXPECT_TRUE(totalfit::choose(paragraph({40, 500, 40}, false), 424, 424, GIVE).empty());
+  EXPECT_TRUE(totalfit::choose(paragraph({40, 500, 40}, false), {424, 424}, GIVE).empty());
 }
 
-// Against every possible set of breaks, for short random paragraphs.
+// Against every possible set of breaks, for short random paragraphs, some beside a drop cap.
 TEST(TotalFit, MatchesExhaustiveSearch) {
   std::mt19937 random(1);
-  for (int round = 0; round < 300; ++round) {
-    const auto breaks = paragraph(randomWords(random, 6), true);
-    const int width = 200;
-    const size_t inner = breaks.size() - 2;
-    ASSERT_LT(inner, 40u);
-    float best = INFINITY;
+  int set = 0;
+  for (int round = 0; round < 600; ++round) {
+    const auto breaks = paragraph(randomWords(random, 7), true);
+    totalfit::Column column{200, 200};
+    if (round % 2) column = {150, 200, 1 + round % 3, 150};
+    ASSERT_LT(breaks.size(), 42u);
+    totalfit::Cost best = totalfit::IMPOSSIBLE;
     std::vector<uint16_t> path;
     const auto walk = [&](const auto& self, const size_t from) -> void {
       for (size_t b = from + 1; b < breaks.size(); ++b) {
-        const float cost =
-            totalfit::lineCost(breaks[b].end - breaks[from].start, width, breaks[b].gapsEnd - breaks[from].gapsStart,
-                               GIVE, breaks[b].hyphen, b + 1 == breaks.size());
-        if (breaks[b].end <= breaks[from].start || std::isinf(cost)) continue;
         path.push_back(static_cast<uint16_t>(b));
-        if (b + 1 == breaks.size()) {
-          best = std::min(best, total(breaks, path, width));
-        } else {
-          self(self, b);
+        if (total(breaks, path, column) < totalfit::IMPOSSIBLE) {
+          if (b + 1 == breaks.size()) {
+            best = std::min(best, total(breaks, path, column));
+          } else {
+            self(self, b);
+          }
         }
         path.pop_back();
       }
     };
     walk(walk, 0);
-    const auto chosen = totalfit::choose(breaks, width, width, GIVE);
-    if (std::isinf(best)) {
+    const auto chosen = totalfit::choose(breaks, column, GIVE);
+    if (best >= totalfit::IMPOSSIBLE) {
       EXPECT_TRUE(chosen.empty());
     } else {
       ASSERT_FALSE(chosen.empty());
-      EXPECT_LE(total(breaks, chosen, width), best * 1.0001f) << "round " << round;
+      EXPECT_EQ(total(breaks, chosen, column), best) << "round " << round;
+      ++set;
     }
   }
+  EXPECT_GT(set, 300);
 }
 
 TEST(TotalFit, LongParagraphsKeepTheRules) {
   std::mt19937 random(2);
   for (int round = 0; round < 200; ++round) {
     const auto breaks = paragraph(randomWords(random, 300), true);
-    const auto chosen = totalfit::choose(breaks, 396, 424, GIVE);
+    const auto chosen = totalfit::choose(breaks, {396, 424}, GIVE);
     ASSERT_FALSE(chosen.empty());
     EXPECT_EQ(chosen.back() + 1u, breaks.size());
     size_t from = 0;

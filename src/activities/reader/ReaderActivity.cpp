@@ -19,6 +19,9 @@
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
 #include "activities/RenderLock.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampShelf.h"
+#include "lamplight/screens/LampFinishScreen.h"
 #include "sync/ReadingSessionLog.h"
 #include "util/PluginEvents.h"
 
@@ -26,7 +29,7 @@ ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedIn
                                std::string bookPath, const bool allowFastInitialRefresh)
     : Activity(name, renderer, mappedInput), bookPath(std::move(bookPath)) {
   if (allowFastInitialRefresh) {
-    const int refreshFrequency = SETTINGS.getRefreshFrequency();
+    const int refreshFrequency = ReaderUtils::pagesPerCleaning();
     pagesUntilFullRefresh = refreshFrequency > 1 ? refreshFrequency : 2;
   }
 }
@@ -65,6 +68,9 @@ void ReaderActivity::onEnter() {
 
   if (!Storage.exists(bookPath.c_str())) {
     LOG_ERR("READER", "File does not exist: %s", bookPath.c_str());
+#if LAMPLIGHT
+    if (lamplight::enabled()) LAMP_SHELF.didNotOpen(bookPath, /*readerKnows=*/false);
+#endif
     finish();
     return;
   }
@@ -82,7 +88,11 @@ void ReaderActivity::onEnter() {
   applyInitialOrientation();
 
   if (!loadBook()) {
-    if (!handleLoadFailure()) finish();
+    const bool saysWhy = handleLoadFailure();
+#if LAMPLIGHT
+    if (lamplight::enabled()) LAMP_SHELF.didNotOpen(bookPath, /*readerKnows=*/saysWhy);
+#endif
+    if (!saysWhy) finish();
     return;
   }
 
@@ -95,6 +105,9 @@ void ReaderActivity::rememberBookOnceRendered() {
   APP_STATE.openEpubPath = bookPath;
   APP_STATE.saveToFile();
   RECENT_BOOKS.addBook(bookPath, getBookTitle(), getBookAuthor(), getBookThumbBmpPath());
+#if LAMPLIGHT
+  if (lamplight::enabled()) LAMP_SHELF.opened(bookPath);
+#endif
   const pluginevents::Var openVars[] = {{"book", bookPath.c_str()}};
   pluginevents::emit(pluginevents::Event::ReaderOpen, openVars, 1);
 }
@@ -115,6 +128,9 @@ void ReaderActivity::onExit() {
   // Flush BEFORE the ReaderExit event: the session's final progress must be
   // durable before a subscriber can act on the exit notification.
   flushReaderSession();
+#if LAMPLIGHT
+  if (dropOnExit) LAMP_SHELF.drop(bookPath);  // last, because opening it took back an earlier drop
+#endif
 
   if (pluginevents::anySubscriber(pluginevents::Event::ReaderExit)) {
     const ScreenshotInfo info = getScreenshotInfo();
@@ -151,6 +167,12 @@ void ReaderActivity::flushReaderSession() {
                             getBookTitle(), readerSession.startTime(), readerSession.startFromChip(),
                             readerSession.durationSeconds(), readerSession.startProgressBp(),
                             readerSession.endProgressBp());
+#if LAMPLIGHT
+  if (lamplight::enabled()) {
+    LAMP_SHELF.sitting(bookPath, readerSession.durationSeconds(), readerSession.startProgressBp(),
+                       readerSession.endProgressBp());
+  }
+#endif
 
   const bool validDocument =
       document.size() == 32 && std::all_of(document.begin(), document.end(), [](const unsigned char c) {
@@ -182,12 +204,38 @@ bool ReaderActivity::handleBackNavigation() {
 }
 
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {
+#if LAMPLIGHT
+  if (isAtEndOfBook() != endNoted) {
+    endNoted = !endNoted;
+    if (endNoted && lamplight::enabled()) LAMP_SHELF.finish(bookPath);
+  }
+  if (endReached.exchange(false) && isAtEndOfBook()) showFinish();
+#endif
   if (isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire)) return;
 
   RenderLock lock(*this);
   endOfBookOptionsReady.store(false, std::memory_order_release);
   endOfBookOptions.reset();
 }
+
+#if LAMPLIGHT
+void ReaderActivity::showFinish() {
+  auto screen = makeUniqueNoThrow<LampFinishScreen>(renderer, mappedInput, bookPath);
+  if (!screen) {
+    LOG_ERR("READER", "OOM: Finish");
+    onGoHome();
+    return;
+  }
+  startActivityForResult(std::move(screen), [this](const ActivityResult& result) {
+    if (const auto* passage = std::get_if<ProgressChangeResult>(&result.data)) {
+      goToPassage(*passage);
+    } else {
+      onReturnFromEndOfBook();
+    }
+    requestUpdate();
+  });
+}
+#endif
 
 bool ReaderActivity::endOfBookMenuActive() const {
   return isAtEndOfBook() && endOfBookOptionsReady.load(std::memory_order_acquire) && endOfBookOptions->menuActive();
@@ -222,6 +270,9 @@ bool ReaderActivity::handleEndOfBookMenu(const bool suppressConfirmRelease) {
 
 bool ReaderActivity::handleEndOfBookPageTurn(const bool prevTriggered, const bool nextTriggered) {
   if (!isAtEndOfBook()) return false;
+#if LAMPLIGHT
+  if (lamplight::enabled()) return true;  // a second press on the way to Finish
+#endif
 
   if (endOfBookOptionsReady.load(std::memory_order_acquire) && endOfBookOptions->menuActive()) {
     return true;
@@ -261,6 +312,18 @@ void ReaderActivity::loop() {
 }
 
 void ReaderActivity::render(RenderLock&&) {
+#if LAMPLIGHT
+  if (isAtEndOfBook() && lamplight::enabled()) {
+    // The Finish screen covers the last page, with one refresh.
+    onEndOfBookRendered();
+    markPageRendered();
+    bool fromChip = false;
+    const int64_t epoch = readingSessionLog::clockNow(&fromChip);
+    readerSession.onRenderComplete(millis(), epoch, fromChip, getProgressBasisPoints());
+    endReached.store(true, std::memory_order_release);
+    return;
+  }
+#endif
   if (isAtEndOfBook()) {
     if (!endOfBookOptions) {
       endOfBookOptions = makeUniqueNoThrow<EndOfBookOptions>(renderer);
