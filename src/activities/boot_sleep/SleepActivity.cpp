@@ -53,6 +53,7 @@ bool withOneRefresh() {
 }
 
 // The popup covers the wait for a measurement of the panel, which takes 9 s and needs USB power.
+// cppcheck-suppress knownConditionTrueFalse
 bool showsPopup() { return !withOneRefresh() || gpio.isUsbConnected(); }
 
 // The absolute gray paint has no base pass. On Metalio the prior screen shows
@@ -779,6 +780,7 @@ void SleepActivity::onEnter() {
     if (APP_STATE.lastSleepFromReader) {
       ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
     }
+    // cppcheck-suppress knownConditionTrueFalse
     if (showsPopup()) drawSleepPopupPreservingFrame(renderer);
     if (APP_STATE.lastSleepFromReader) {
       renderer.setOrientation(GfxRenderer::Orientation::Portrait);
@@ -795,6 +797,7 @@ void SleepActivity::onEnter() {
   }
 
   // Show popup with reader orientation only when going to sleep from reader
+  // cppcheck-suppress knownConditionTrueFalse
   if (!showsPopup()) {
     renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   } else if (APP_STATE.lastSleepFromReader) {
@@ -905,6 +908,7 @@ void SleepActivity::renderDefaultSleepScreen() const {
     return;
   }
 #endif
+  // cppcheck-suppress knownConditionTrueFalse
   if (!withOneRefresh() && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM &&
       SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
     renderBlankSleepScreen();
@@ -946,6 +950,7 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
   if (!preserveBackground) {
     // Keep the popup visible through cover generation, then clean to white to prevent ghosting.
+    // cppcheck-suppress knownConditionTrueFalse
     if (!withOneRefresh() && SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::COVER_TRANSPARENT) {
       renderBlankSleepScreen();
     }

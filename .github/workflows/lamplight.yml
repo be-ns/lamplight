@@ -90,8 +90,13 @@ jobs:
           uv pip install --python ~/.platformio/penv/bin/python "pioarduino==6.1.19"
           # This target runs every build script, so the patches are applied, but it compiles nothing.
           pio run -e x4pro -t compiledb
-          for library in JPEGDEC SdFat AnimatedGIF; do
+          for library in JPEGDEC AnimatedGIF; do
             test -n "$(git -C .pio/libdeps/x4pro/$library status --porcelain)" || { echo "$library has no patch"; exit 1; }
+          done
+          # SdFat comes from the registry and is no git checkout. Its patches must reverse cleanly instead.
+          for patch in "$GITHUB_WORKSPACE"/scripts/sdfat_patches/*.patch; do
+            (cd .pio/libdeps/x4pro/SdFat && GIT_CEILING_DIRECTORIES="$(dirname "$PWD")" git apply --reverse --check "$patch") \
+              || { echo "SdFat lacks ${patch##*/}"; exit 1; }
           done
 
       - name: Cache the fonts of the card
