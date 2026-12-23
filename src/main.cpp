@@ -187,6 +187,9 @@ static void idleDisplayWhileAwake() {
 // carry the live state across the reboot instead of re-deriving it from
 // settings. Cleared with the magic in setup().
 static void armSilentReboot(const uint32_t target) {
+#if LAMPLIGHT
+  LAMP_NIGHT.flush();
+#endif
   silentRebootTarget = target;
   silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
   if (mappedInputManager.suppressPowerAfterRestart()) silentRebootPayload |= SILENT_REBOOT_SUPPRESS_POWER;
@@ -883,10 +886,15 @@ void setup() {
   if (lamplight::enabled()) {
     // Dark until LampNight writes the right step, so a wake is never brighter than before.
     Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
-    LAMP_NIGHT.begin(isSilentReboot ? silentRebootLightOn : SETTINGS.frontlightRestoreOnWake != 0);
-  } else
+    LAMP_NIGHT.begin(isSilentReboot ? silentRebootLightOn : SETTINGS.frontlightRestoreOnWake != 0,
+                     SETTINGS.frontlightOn != 0, SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth);
+  } else {
+    // Recovery and safe mode start dark: CrossPoint's saved light can be far brighter than Night was.
+    Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
+  }
+#else
+  Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
 #endif
-    Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
   // No light to toggle: drop the action so single clicks do not wait for a double click.
   if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
     SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
@@ -1021,13 +1029,12 @@ void loop() {
 
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
 #if LAMPLIGHT
-  mappedInputManager.setNightLightHere(
-      lamplight::enabled() && (activityManager.isForegroundHomeShown() || activityManager.isRemoteReaderContext()));
+  mappedInputManager.setNightLightHere(lamplight::enabled() && activityManager.isNightLightScreen());
 #endif
   mappedInputManager.update();
 #if LAMPLIGHT
   if (mappedInputManager.homeButtonAction() == HomeButtonAction::NightLight) LAMP_NIGHT.toggleNight();
-  lamplight::bootTick();
+  lamplight::bootTick(activityManager.isCrashReport());
   LAMP_NIGHT.tick();
 #endif
 

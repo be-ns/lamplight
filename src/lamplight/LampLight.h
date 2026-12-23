@@ -62,10 +62,12 @@ struct LightState {
     isNight = !isNight;
   }
 
-  // A change by hand always means day, at the value the hand chose.
+  // A change by hand always means day, at the value the hand chose. Turning the
+  // light off chooses no value, so the day light keeps its own.
   void setByHand(const bool on, const uint8_t step, const uint8_t newWarmth) {
     isNight = false;
     lightOn = on;
+    if (!on) return;
     dayStep = std::clamp<uint8_t>(step, 1, LIGHT_STEPS);
     warmth = std::min<uint8_t>(newWarmth, 100);
   }
@@ -104,10 +106,13 @@ class LightFade {
   LightOutput at(const uint32_t now) const {
     if (from == to || now - startedAt >= duration) return to;
     const auto elapsed = static_cast<int32_t>(now - startedAt);
-    const auto mix = [&](const uint8_t a, const uint8_t b) {
-      return static_cast<uint8_t>(a + (b - a) * elapsed / static_cast<int32_t>(duration));
-    };
-    return {mix(from.step, to.step), mix(from.warmth, to.warmth)};
+    const auto part = [&](const uint8_t a, const uint8_t b) { return (b - a) * elapsed; };
+    const auto ms = static_cast<int32_t>(duration);
+    // Steps round away from the start, so even a one-step fade shows at once.
+    const int32_t steps = part(from.step, to.step);
+    const int32_t rounded = (steps + (steps > 0 ? ms - 1 : 1 - ms)) / ms;
+    return {static_cast<uint8_t>(from.step + rounded),
+            static_cast<uint8_t>(from.warmth + part(from.warmth, to.warmth) / ms)};
   }
 
   // Call often: a finished fade is forgotten, so it can't replay when millis() wraps.

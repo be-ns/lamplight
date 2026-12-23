@@ -6,8 +6,8 @@
 namespace lamplight {
 // Call once setup() knows it is not in recovery mode.
 void bootBegin(bool crashed);
-// Every main loop pass: a minute of normal use clears the count.
-void bootTick();
+// Every main loop pass: a minute away from the crash report clears the count.
+void bootTick(bool onCrashReport);
 bool enabled();
 }  // namespace lamplight
 

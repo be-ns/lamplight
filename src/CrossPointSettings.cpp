@@ -121,6 +121,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["longPressMenuFunction"] = longPressMenuFunction;
   doc["shortPwrBtn"] = shortPwrBtn;
   doc["doublePwrBtn"] = doublePwrBtn;
+#if LAMPLIGHT
+  doc["lamplight"] = 1;
+#endif
 
   // Language -- managed by LanguageSelectActivity, not in SettingsList.
   // Stored as ISO code string ("EN", "DE", ...) for stability across enum reorders.
@@ -292,6 +295,24 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
       needsResave = true;
     }
   }
+
+#if LAMPLIGHT
+  // A file CrossPoint wrote holds its defaults for everything never touched. The first time,
+  // give those Lamplight's defaults; anything that differs was a choice and stays.
+  if (doc["lamplight"].isNull()) {
+    const auto action = [](const HomeButtonAction a) { return static_cast<uint8_t>(a); };
+    const bool untouchedKeys = homeButtonTapAction == action(HomeButtonAction::Home) &&
+                               homeButtonDoubleTapAction == action(HomeButtonAction::ToggleFrontlight) &&
+                               homeButtonLongPressAction == action(HomeButtonAction::ReaderMenu);
+    if (untouchedKeys || doc["homeButtonLongPressAction"].isNull()) {
+      homeButtonTapAction = action(HomeButtonAction::NightLight);
+      homeButtonDoubleTapAction = action(HomeButtonAction::Ignore);
+      homeButtonLongPressAction = action(HomeButtonAction::Home);
+    }
+    edgeLightSwipes = 1;
+    needsResave = true;
+  }
+#endif
 
   // SD card font family name — not in SettingsList, load manually
   const char* sfn = doc["sdFontFamilyName"] | "";

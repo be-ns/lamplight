@@ -39,8 +39,11 @@ void bootBegin(const bool crashed) {
   if (!allowed) LOG_ERR("LAMP", "Safe mode after %u crashes", crashes);
 }
 
-void bootTick() {
-  if (crashes == 0 || millis() < SafeMode::HEALTHY_MS) return;
+void bootTick(const bool onCrashReport) {
+  static uint32_t healthySince = 0;
+  const uint32_t now = millis();
+  if (onCrashReport) healthySince = now;
+  if (crashes == 0 || now - healthySince < SafeMode::HEALTHY_MS) return;
   crashes = 0;
   saveCrashes();
 }

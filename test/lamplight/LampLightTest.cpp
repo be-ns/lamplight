@@ -56,6 +56,28 @@ TEST(LampLight, ChangeByHandAtNightBecomesDayAtThatValue) {
   EXPECT_EQ(s.output(), (LightOutput{9, 80}));
 }
 
+TEST(LampLight, TurningTheLightOffAtNightKeepsTheDayLight) {
+  LightState s;
+  s.setByHand(true, 14, 60);
+  s.toggleNight();
+  s.setByHand(false, 6, 100);
+  EXPECT_EQ(s.output().step, 0);
+  s.lightOn = true;
+  EXPECT_EQ(s.output(), (LightOutput{14, 60}));
+}
+
+TEST(LampLight, EveryFadeShowsOnItsFirstPass) {
+  for (int a = 0; a <= LIGHT_STEPS; ++a) {
+    for (int b = 0; b <= LIGHT_STEPS; ++b) {
+      if (a == b) continue;
+      LightFade fade;
+      fade.jump({static_cast<uint8_t>(a), 100});
+      fade.start({static_cast<uint8_t>(b), 100}, 0);
+      EXPECT_NE(fade.at(10).step, a) << a << " to " << b;
+    }
+  }
+}
+
 TEST(LampLight, DamagedValuesAreClamped) {
   LightState s;
   s.dayStep = 200;

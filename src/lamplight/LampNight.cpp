@@ -8,8 +8,11 @@
 using lamplight::percentFor;
 using lamplight::stepFor;
 
-void LampNight::begin(const bool restoreLight) {
+void LampNight::begin(const bool restoreLight, const bool savedOn, const uint8_t savedBrightness,
+                      const uint8_t savedWarmth) {
   if (!Frontlight.present()) return;
+  state.setByHand(true, stepFor(savedBrightness), savedWarmth);
+  state.lightOn = savedOn;
   // Only a damaged file fails to load while it exists. Keep it for a look, and start fresh.
   if (!loadFromFile() && Storage.exists(getFilePath())) {
     constexpr const char* BAD = "/.crosspoint/lamplight/light.json.bad";
@@ -46,9 +49,13 @@ void LampNight::tick() {
   if (fade.settle(now) && unsaved && now - changedAt >= SAVE_DELAY_MS) save();
 }
 
+void LampNight::flush() {
+  if (active && unsaved) save();
+}
+
 void LampNight::prepareForSleep() {
   if (!active) return;
-  if (unsaved) save();
+  flush();
   write({0, state.warmth});
   active = false;
 }

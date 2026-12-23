@@ -8,6 +8,7 @@
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
+#include "lamplight/LampNight.h"
 
 namespace fui = freeink::ui;
 
@@ -22,6 +23,9 @@ void UsbDriveActivity::onEnter() {
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
+#if LAMPLIGHT
+  LAMP_NIGHT.flush();
+#endif
   if (!Storage.beginUsbDrive()) {
     LOG_ERR("USB", "Unable to start USB Drive");
     preparing = false;

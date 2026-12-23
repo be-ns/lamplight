@@ -464,6 +464,14 @@ bool ActivityManager::isForegroundHomeShown() const {
          paintedVisit.load(std::memory_order_acquire) == screenVisit;
 }
 
+#if LAMPLIGHT
+bool ActivityManager::isNightLightScreen() const {
+  return currentActivity && (currentActivity->isReaderActivity() || currentActivity->isHomeActivity());
+}
+
+bool ActivityManager::isCrashReport() const { return currentActivity && currentActivity->name == "Crash"; }
+#endif
+
 bool ActivityManager::remoteShortcut(const bool readerMenu) {
   if (!isForegroundReader()) return false;
   auto* reader = static_cast<ReaderActivity*>(currentActivity.get());

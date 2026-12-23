@@ -13,12 +13,15 @@
 class LampNight : public PersistableStore<LampNight> {
  public:
   // After Frontlight.begin(). The light returns at once, never brighter than before.
-  void begin(bool restoreLight);
+  // Until light.json exists, CrossPoint's saved light is the day light.
+  void begin(bool restoreLight, bool savedOn, uint8_t savedBrightness, uint8_t savedWarmth);
   void toggleNight();
   // Every main loop pass.
   void tick();
   // Dark now, and any pending change saved. The state stays for the next wake.
   void prepareForSleep();
+  // Saves a pending change now, before a restart or before USB takes the card.
+  void flush();
   bool isNight() const { return state.isNight; }
 
   static const char* getFilePath() { return "/.crosspoint/lamplight/light.json"; }
