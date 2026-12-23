@@ -28,6 +28,7 @@ struct Settings {
   int indent = 2;
   void saveToFile() {}
 } SETTINGS;
+namespace ReaderUtils { bool grayText() { return SETTINGS.textAntiAliasing; } }
 struct RenderLock {
   RenderLock() {}
   ~RenderLock() {}
