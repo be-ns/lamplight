@@ -138,6 +138,14 @@ class Fetching(Folder):
             self.fetcher(ours).get(theirs.url + "/p.jpg")
         self.assertEqual(theirs.asked, ["/robots.txt", "/p.jpg"])
 
+    def test_the_site_under_www_is_still_the_site(self):
+        fetcher = fetch.Fetcher(self.folder / "cache", "https://site.example", 0)
+        with mock.patch.object(fetcher.opener, "open", side_effect=OSError("no route")) as asked:
+            for _ in range(2):
+                with self.assertRaisesRegex(fetch.Stop, "can't be reached"):
+                    fetcher.get("https://www.site.example/a")
+        self.assertEqual(asked.call_count, 2)
+
     def test_requests_are_apart(self):
         self.assertEqual(fetch.PAUSE, 2.0)
         server = self.serve({"/a": ("text/html", b"A"), "/b": ("text/html", b"B")})
@@ -564,6 +572,30 @@ class Magazine(Folder):
         self.assertEqual(self.server.asked[:3], ["/robots.txt", "/issue/how-to-dig-a-canal/", "/special-issue/"])
         self.assertEqual((self.card / magazine.NAME / "26" / "01 The price of a bridge.epub").stat().st_mtime_ns, kept)
         self.assertEqual(check.check(self.card), [])
+
+    def test_a_picture_that_failed_is_tried_again(self):
+        address = next(path for path in self.pages_of.pages if path.startswith("/uploads/"))
+        picture = self.pages_of.pages[address]
+        self.pages_of.pages[address] = 500
+        self.assertEqual(self.run_press().built, 6)
+        self.assertIn("HTTP 500", self.report()["the-price-of-a-bridge"]["notes"][0])
+        self.pages_of.pages[address] = picture
+        self.server.asked.clear()
+        self.run_press()
+        self.assertEqual(self.server.asked, ["/robots.txt", address])
+        self.assertEqual(self.report()["the-price-of-a-bridge"]["notes"], [])
+        self.server.asked.clear()
+        self.run_press()
+        self.assertEqual(self.server.asked, [])
+        self.assertEqual(check.check(self.card), [])
+
+    def test_a_picture_that_is_gone_is_not_tried_again(self):
+        address = next(path for path in self.pages_of.pages if path.startswith("/uploads/"))
+        del self.pages_of.pages[address]
+        self.run_press()
+        self.server.asked.clear()
+        self.run_press()
+        self.assertEqual(self.server.asked, [])
 
     def test_an_interrupted_run_leaves_a_good_card(self):
         with mock.patch.object(epub, "write", side_effect=[None, KeyboardInterrupt]):

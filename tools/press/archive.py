@@ -98,7 +98,8 @@ class Archive:
         return stamp.hexdigest()[:16]
 
     def _done(self, entry: dict) -> bool:
-        return (entry["status"] == "built" and entry["stamp"] == self._stamp(entry)
+        """Built, and no picture failed for a reason that may have passed."""
+        return (entry["status"] == "built" and not entry["again"] and entry["stamp"] == self._stamp(entry)
                 and (self.card / entry["file"]).exists())
 
     def _build(self, piece: magazine.Listed, where: magazine.Collection, entry: dict) -> None:
@@ -117,8 +118,16 @@ class Archive:
     def _make(self, piece: magazine.Listed, where: magazine.Collection, entry: dict) -> None:
         page = self.fetcher.get(piece.url)
         found = magazine.article(page, piece)
-        pictures = Pictures(lambda address: self.fetcher.get(address).body, magazine.slug(piece.url), self.fonts,
-                            self.redraws)
+        failed = []
+
+        def load(address: str) -> bytes:
+            try:
+                return self.fetcher.get(address).body
+            except Missing as error:
+                failed.extend([] if error.final else [address])
+                raise
+
+        pictures = Pictures(load, magazine.slug(piece.url), self.fonts, self.redraws)
         body = Body(found.text, page.url, pictures)
         words = words_in(lxml.etree.fromstring(epub.XHTML.format(title="", body=body.markup).encode()))
         notes = pictures.notes + ([] if found.published else ["no date found"])
@@ -149,7 +158,7 @@ class Archive:
             old.unlink(missing_ok=True)
         added = entry.get("piece", {}).get("added") or date.today().isoformat()
         entry |= {"status": "built", "reason": "", "stamp": self._stamp(entry), "title": found.title,
-                  "file": path.as_posix()}
+                  "file": path.as_posix(), "again": bool(failed)}
         entry["piece"] = {
             "file": name, "order": order + 1, "title": found.title, "title_stack": stack,
             "standfirst": found.standfirst, "author": byline, "topic": piece.topic, "words": words,

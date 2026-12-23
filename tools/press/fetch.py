@@ -84,7 +84,8 @@ class Fetcher:
     """Everything asked of `site` and of the hosts its pictures live on goes through here."""
 
     def __init__(self, cache: Path, site: str, pause: float = PAUSE):
-        self.cache, self.site, self.pause = cache, urlsplit(site).netloc, pause
+        self.cache, self.pause = cache, pause
+        self.site = urlsplit(site).netloc.removeprefix("www.")
         self.robots: dict[str, Robots] = {}
         self.refused_file = cache / "refused.json"
         self.refused = files.read_json(self.refused_file) or {}
@@ -142,7 +143,8 @@ class Fetcher:
     def _ask(self, url: str):
         """One request, after the pause. Raises Stop when the answer means we should leave."""
         host = urlsplit(url).netloc
-        if host != self.site and host in self.refused:
+        ours = host.removeprefix("www.") == self.site
+        if not ours and host in self.refused:
             raise Missing(f"{host} refused earlier: {self.refused[host]}")
         delay = max([self.pause] + [r.delay for site, r in self.robots.items() if url.startswith(site + "/")])
         if self.last is not None:
@@ -161,7 +163,7 @@ class Fetcher:
             reason = str(getattr(error, "reason", None) or error) or type(error).__name__
             if "Tunnel connection failed: 4" in reason:  # A proxy on the way refuses the host.
                 self._refuse(host, reason)
-            if host == self.site:
+            if ours:
                 raise Stop(f"{host} can't be reached from here: {reason}") from error
             raise Missing(f"{host} can't be reached: {reason}") from error
         finally:

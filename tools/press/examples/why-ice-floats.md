@@ -10,7 +10,7 @@ Most things shrink as they cool, so the solid sinks in its own liquid. Water doe
 
 Fill a glass to the brim with water and one large ice cube, so that the cube stands above the rim. Then wait.
 
-The cube melts and the glass does not overflow. Floating ice pushes aside exactly its own weight in water, and when it melts it becomes exactly that much water. The part that stood above the rim was the extra room the ice needed, and that room is gone.
+The cube melts and the glass does not overflow. Floating ice pushes aside its own weight in water, and when it melts it becomes exactly that much water. The part above the rim was only the extra room the ice needed.
 
 | Degrees | Grams a liter |
 | --- | --- |

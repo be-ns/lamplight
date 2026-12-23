@@ -37,7 +37,7 @@ The first load has to go over USB: the reader doesn't let anyone make a `.catalo
 
 It reads `robots.txt` at the start of each run and obeys it. It asks for one thing at a time, 2 seconds apart, as `lamplight-press (personal reading copy)`, and saves every page and picture so that nothing is asked for twice. If the site refuses (403, 429 and a few like them) the run stops at once. A picture host that refused is left alone from then on; delete its line in `.cache/press/refused.json` to ask again.
 
-`card/press-report.json` lists every article as built, or says why it wasn't. An article is only built when its text has as many words as the page, give or take 2%. `left_out` counts the words of each box that was removed, and `notes` lists pictures that couldn't be used.
+`card/press-report.json` lists every article as built, or says why it wasn't. An article is only built when its text has as many words as the page, give or take 2%. `left_out` counts the words of each box that was removed, and `notes` lists pictures that couldn't be used. A picture that failed for a reason that may pass is tried again on the next run.
 
 Everything that depends on how the site's pages look is in `magazine.py`.
 
