@@ -15,7 +15,7 @@ Lamplight is a fork of [CrossPoint Reader](https://github.com/crosspoint-reader/
 | Safe mode after three crashes | Written, unit tested, never run on a reader |
 | Line breaking for whole paragraphs, hanging punctuation | Written, tested with Alegreya's widths, never run on a reader |
 | Rest of the typography, screens, reading queue | Specified, not written |
-| `press`, which turns articles and notes into EPUBs | Specified, not written |
+| `press`, which turns articles and notes into EPUBs | Works on an invented magazine, not yet run on the real site: `tools/press/README.md` |
 
 For now, the `x4pro` build is CrossPoint at commit `8be00a4d` with the Lamplight light. The other devices build as plain CrossPoint.
 
