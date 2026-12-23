@@ -54,7 +54,13 @@ void loopTask(void*) {
   }
 }
 
-// The firmware can hang a host CPU without moving virtual time at all.
+void printTrace(const char* note) {
+  if (write(2, note, strlen(note)) < 0) return;
+  void* frames[64];
+  backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
+}
+
+// Runs every minute of host time: virtual time and the script must have moved.
 void onAlarm(int) {
   static uint64_t lastTime = 0;
   static uint32_t lastLine = 0;
@@ -63,12 +69,31 @@ void onAlarm(int) {
     lastLine = machine->line;
     return;
   }
-  static const char note[] = "lampsim: the firmware is stuck in a loop. Where it is:\n";
-  if (write(2, note, sizeof(note) - 1)) {
-  }
-  void* frames[64];
-  backtrace_symbols_fd(frames, backtrace(frames, 64), 2);
+  printTrace("lampsim: the firmware is stuck in a loop here:\n");
   _exit(static_cast<int>(Exit::Hung));
+}
+
+void onCrash(int signal) {
+  printTrace("lampsim: the firmware crashed here:\n");
+  ::signal(signal, SIG_DFL);
+  raise(signal);
+}
+
+void installHandlers() {
+  static char stackMemory[256 * 1024];
+  const stack_t stack{stackMemory, 0, sizeof(stackMemory)};
+  sigaltstack(&stack, nullptr);
+  struct sigaction action{};
+  action.sa_flags = SA_ONSTACK | SA_RESTART;
+  action.sa_handler = onAlarm;
+  sigaction(SIGALRM, &action, nullptr);
+#if !defined(__SANITIZE_ADDRESS__)  // the sanitizer prints a better trace
+  action.sa_flags = SA_ONSTACK | SA_NODEFER;
+  action.sa_handler = onCrash;
+  for (const int s : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) sigaction(s, &action, nullptr);
+#endif
+  const itimerval every{{HANG_SECONDS, 0}, {HANG_SECONDS, 0}};
+  setitimer(ITIMER_REAL, &every, nullptr);
 }
 
 [[noreturn]] void boot() {
@@ -88,16 +113,7 @@ void onAlarm(int) {
     at(machine->powerHeldUntilUs, [] { setButton(PIN_POWER, false); });
   }
 
-  struct sigaction action{};
-  action.sa_handler = onAlarm;
-  action.sa_flags = SA_ONSTACK | SA_RESTART;
-  sigaction(SIGALRM, &action, nullptr);
-  static char alarmStack[256 * 1024];
-  const stack_t stack{alarmStack, 0, sizeof(alarmStack)};
-  sigaltstack(&stack, nullptr);
-  const itimerval every{{HANG_SECONDS, 0}, {HANG_SECONDS, 0}};
-  setitimer(ITIMER_REAL, &every, nullptr);
-
+  installHandlers();
   spawn(loopTask, nullptr, "loopTask", 1);
   spawn(scriptTask, nullptr, "script", 99);
   runScheduler();
@@ -109,6 +125,16 @@ int usage() {
           "usage: lampsim --card DIR --script FILE [--out DIR] [--first-boot-time EPOCH] [--continue]\n"
           "See tools/simulator/README.md.\n");
   return 2;
+}
+
+// The battery was out. RTC memory and the panel's own come up as noise; the ink
+// stays, and so does the clock.
+void powerOn() {
+  for (uint8_t& b : machine->rtcNoinit) b = static_cast<uint8_t>(esp_random());
+  memset(machine->panel.ram, 0xA5, sizeof(machine->panel.ram));
+  machine->resetReason = ESP_RST_POWERON;
+  machine->wakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
+  machine->powerHeldUntilUs = machine->nowUs + ROM_BOOT_US + 1000000;  // the press that switched it on
 }
 
 bool saveState(const std::string& path) {
@@ -162,13 +188,21 @@ static int run(int argc, char** argv) {
   }
   if (script.empty() || (card.empty() && !resume)) return usage();
   if (!loadScript(script)) return 2;
+  struct stat st{};
+  if (!resume && (stat(card.c_str(), &st) != 0 || !S_ISDIR(st.st_mode))) {
+    fprintf(stderr, "lampsim: no folder %s to make the card from\n", card.c_str());
+    return 2;
+  }
   if (noinitSize() > RTC_MEMORY_MAX || dataSize() > RTC_MEMORY_MAX) {
     fprintf(stderr, "lampsim: the firmware keeps more RTC memory than the simulator has room for\n");
     return 1;
   }
 
   while (out.size() > 1 && out.back() == '/') out.pop_back();
-  mkdir(out.c_str(), 0777);
+  if (mkdir(out.c_str(), 0777) != 0 && errno != EEXIST) {
+    fprintf(stderr, "lampsim: cannot make %s\n", out.c_str());
+    return 1;
+  }
   outDirectory = out;
   void* shared = mmap(nullptr, sizeof(Machine), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
   if (shared == MAP_FAILED) return 1;
@@ -193,16 +227,12 @@ static int run(int argc, char** argv) {
     }
     machine->nowUs = 0;
     machine->randomState = 0x9E3779B97F4A7C15ull;
-    // RTC memory comes up as noise after the battery was cut.
-    for (uint8_t& b : machine->rtcNoinit) b = static_cast<uint8_t>(esp_random());
     memset(machine->panel.glass, 0xFF, sizeof(machine->panel.glass));
-    memset(machine->panel.ram, 0xA5, sizeof(machine->panel.ram));
-    machine->resetReason = ESP_RST_POWERON;
-    machine->wakeCause = ESP_SLEEP_WAKEUP_UNDEFINED;
-    machine->powerHeldUntilUs = ROM_BOOT_US + 1000000;  // the press that switched it on
     machine->rtcValid = haveTime;
     machine->rtcBaseUs = firstBootTime * 1000000;
   }
+
+  if (!machine->asleep) powerOn();
 
   uint32_t bootsOnLine = 0, line = 0;
   int result = 0;

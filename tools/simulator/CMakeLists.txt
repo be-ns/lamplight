@@ -112,7 +112,8 @@ target_link_options(flags INTERFACE -no-pie -Wl,--gc-sections -Wl,--wrap=pthread
                                     -Wl,--wrap=pthread_mutex_unlock)
 target_compile_options(flags INTERFACE -fno-pie)
 if(LAMPSIM_SANITIZE)
-  target_compile_options(flags INTERFACE -fsanitize=address,undefined -fno-omit-frame-pointer)
+  # The ESP32-S3 loads unaligned words in hardware.
+  target_compile_options(flags INTERFACE -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer)
   target_link_options(flags INTERFACE -fsanitize=address,undefined)
 endif()
 

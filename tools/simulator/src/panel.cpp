@@ -120,7 +120,10 @@ void refresh() {
   if (p().lutLoaded) {
     wave = customWaveform();
   } else if (otp.partialLoaded) {
-    wave = {otp.partialRowSilenced ? "turn" : "fast", {HOLD, WHITE, BLACK, HOLD}, otp.partialRowSilenced ? 400u : 500u};
+    // It drives every pixel to its target, also one that does not change. The
+    // turn planes hold only the changed pixels; the rest meet the silent row.
+    wave = otp.partialRowSilenced ? Waveform{"turn", {HOLD, WHITE, BLACK, WHITE}, 400}
+                                  : Waveform{"fast", {BLACK, WHITE, BLACK, WHITE}, 500};
   } else if (ctrl2 & 0x20) {
     wave = {"full", {BLACK, WHITE, BLACK, WHITE}, 1800};
   } else {
