@@ -13,7 +13,8 @@ Lamplight is a fork of [CrossPoint Reader](https://github.com/crosspoint-reader/
 | Reading fonts (day, night and display cuts) | Build script works: `tools/press/fonts.py` |
 | Light: 24 steps, one-tap Night, fades | Written, unit tested, never run on a reader |
 | Safe mode after three crashes | Written, unit tested, never run on a reader |
-| Typography, screens, reading queue | Specified, not written |
+| Line breaking for whole paragraphs, hanging punctuation | Written, tested with Alegreya's widths, never run on a reader |
+| Rest of the typography, screens, reading queue | Specified, not written |
 | `press`, which turns articles and notes into EPUBs | Specified, not written |
 
 For now, the `x4pro` build is CrossPoint at commit `8be00a4d` with the Lamplight light. The other devices build as plain CrossPoint.

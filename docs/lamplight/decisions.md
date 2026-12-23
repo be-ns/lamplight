@@ -11,3 +11,7 @@
 | Leaving safe mode | A minute of normal use clears the count; the next restart tries Lamplight again | No setting to find when something is broken |
 | Coming from CrossPoint | Home key settings you changed stay; untouched ones get Lamplight's defaults, once | CrossPoint saves its defaults to the card, so they look like choices |
 | Safe mode and recovery | Start with the light off | CrossPoint's saved light can be far brighter than Night |
+| Drop cap lines | Set as part of the whole paragraph at the narrow width; the rest is then set again at full width | One breaker, no special case |
+| Below 32 letters a line | Ragged right, at most two hyphens in a row | Justified text needs room to hide its spare space |
+| Right-to-left, CJK, ruby and shaped scripts | Keep CrossPoint's own line breakers | They were written for those scripts |
+| Page caches | Versions are CrossPoint's plus 100 | Neither firmware reads the other's pages from a shared card |

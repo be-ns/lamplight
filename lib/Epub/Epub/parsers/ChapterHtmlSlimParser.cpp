@@ -740,6 +740,9 @@ void ChapterHtmlSlimParser::layoutCurrentBlock(const bool includeLastLine) {
   const int horizontalInset = currentTextBlock->getBlockStyle().totalHorizontalInset();
   const uint16_t effectiveWidth =
       (horizontalInset < viewportWidth) ? static_cast<uint16_t>(viewportWidth - horizontalInset) : viewportWidth;
+#if LAMPLIGHT
+  currentTextBlock->setRaggedIfNarrow(renderer, layoutFontId, effectiveWidth);
+#endif
   bool topSpacingApplied = wordsExtractedInBlock != 0;
   const auto applyTopSpacing = [this, &topSpacingApplied]() {
     if (topSpacingApplied) return;

@@ -137,6 +137,8 @@ class ParsedText {
   std::vector<size_t> computeHyphenatedLineBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
                                                   std::vector<uint16_t>& wordWidths, std::vector<bool>& continuesVec,
                                                   std::vector<bool>& noSpaceBeforeVec, size_t maxLines);
+  bool splitWordAt(size_t wordIndex, const std::string& word, size_t offset, bool needsHyphen, int prefixWidth,
+                   const GfxRenderer& renderer, int fontId, std::vector<uint16_t>& wordWidths);
   bool hyphenateWordAtIndex(size_t wordIndex, int availableWidth, const GfxRenderer& renderer, int fontId,
                             std::vector<uint16_t>& wordWidths, bool allowFallbackBreaks);
   void extractLine(size_t breakIndex, int pageWidth, const std::vector<uint16_t>& wordWidths,
@@ -144,6 +146,16 @@ class ParsedText {
                    const std::vector<size_t>& lineBreakIndices,
                    const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& processLine,
                    const GfxRenderer& renderer, int fontId);
+#if LAMPLIGHT
+  int minWordGap = 0;        // pixels; no word space is set narrower than this before justification
+  bool evenLines = false;    // this layout's breaks came from computeTotalFitBreaks()
+  uint8_t hyphensAbove = 0;  // hyphenated lines in a row, just above the text still to be set
+  // Hides the free function inside this class, so every word gap here respects minWordGap.
+  int scaleSpace(int advance, uint8_t percent) const;
+  bool canUseTotalFit() const;
+  std::vector<size_t> computeTotalFitBreaks(const GfxRenderer& renderer, int fontId, int pageWidth,
+                                            std::vector<uint16_t>& wordWidths, size_t maxLines);
+#endif
   std::vector<uint16_t> calculateWordWidths(const GfxRenderer& renderer, int fontId);
 
  public:
@@ -193,6 +205,10 @@ class ParsedText {
   float sizeSlotScale(uint8_t slot) const { return sizeSlotScales[slot]; }
   uint32_t sizeSlotFamily(uint8_t slot) const { return sizeSlotFamilies[slot]; }
   void setSizeSlotFontId(uint8_t slot, int32_t fontId) { sizeSlotFontIds[slot] = fontId; }
+#if LAMPLIGHT
+  // Justified lines need room to hide their spare space. Below about 32 letters a line, set ragged right.
+  void setRaggedIfNarrow(const GfxRenderer& renderer, int fontId, int width);
+#endif
   // A set stop flag abandons extraction; the caller must discard this block.
   void layoutAndExtractLines(const GfxRenderer& renderer, int fontId, uint16_t viewportWidth,
                              const std::function<void(std::unique_ptr<TextBlock>, uint32_t)>& processLine,

@@ -133,7 +133,10 @@ class GfxRenderer {
     const auto found = fontAscenders.find(fontId);
     return found == fontAscenders.end() ? 12 : found->second;
   }
-  int getSpaceWidth(int, EpdFontFamily::Style) const { return 4; }
+  int spaceAdvance = 4;
+  // Overrides the 8 px glyph for tests that need a real face's proportions.
+  std::function<int(uint32_t)> glyphAdvance;
+  int getSpaceWidth(int, EpdFontFamily::Style) const { return spaceAdvance; }
   bool sdFont = false;
   mutable size_t coldMeasurements = 0;
   mutable std::set<std::tuple<int, uint8_t, uint32_t>> preparedAdvances;
@@ -150,7 +153,10 @@ class GfxRenderer {
       if (sdFont && !preparedAdvances.count({measuredFont, static_cast<uint8_t>(style) & 3, measured})) {
         ++coldMeasurements;
       }
-      const int advance = fromCompanion ? smallCapsAdvance : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8;
+      const int advance = glyphAdvance                    ? glyphAdvance(cp)
+                          : fromCompanion                 ? smallCapsAdvance
+                          : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance
+                                                          : 8;
       width += advance + trackingBetween(previous, cp, tracking);
       previous = cp;
     }
@@ -164,7 +170,7 @@ class GfxRenderer {
   int getKerning(int, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {
     return trackingBetween(left, right, tracking);
   }
-  int getSpaceAdvance(int, uint32_t, uint32_t, EpdFontFamily::Style) const { return 4; }
+  int getSpaceAdvance(int, uint32_t, uint32_t, EpdFontFamily::Style) const { return spaceAdvance; }
   bool isSdCardFont(int) const { return sdFont; }
   void ensureSdCardFontReady(int fontId, const char* text, uint8_t mask, bool includeSmallCaps = false) const {
     const auto* cursor = reinterpret_cast<const uint8_t*>(text);
