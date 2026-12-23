@@ -46,6 +46,21 @@ target_link_libraries(EvenLinesTest PRIVATE
 
 gtest_discover_tests(EvenLinesTest)
 
+get_target_property(PARSER_SOURCES ChapterHtmlSlimParserTest SOURCES)
+list(FILTER PARSER_SOURCES INCLUDE REGEX "^${REPO_ROOT}/lib/")
+get_target_property(PARSER_INCLUDES ChapterHtmlSlimParserTest INCLUDE_DIRECTORIES)
+
+add_executable(LineGridTest
+  LineGridTest.cpp
+  ${REPO_ROOT}/test/chapter_html_slim_parser/ParserLinkStubs.cpp
+  ${PARSER_SOURCES}
+)
+target_compile_definitions(LineGridTest PRIVATE LAMPLIGHT=1)
+target_include_directories(LineGridTest PRIVATE ${PARSER_INCLUDES})
+target_link_libraries(LineGridTest PRIVATE crosspoint_test_common GTest::gtest_main expat)
+
+gtest_discover_tests(LineGridTest)
+
 set(FONT_ENGINE ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont)
 file(GLOB FREETYPE_SOURCES ${FONT_ENGINE}/src/freetype/*.c)
 

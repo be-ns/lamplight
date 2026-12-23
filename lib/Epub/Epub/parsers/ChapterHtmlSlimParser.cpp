@@ -646,6 +646,11 @@ void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std
   dropCap.firstLetterPending = true;
   dropCap.lines = lines;
   dropCap.bold = firstLetter.hasFontWeight() && firstLetter.fontWeight == CssFontWeight::Bold;
+#if LAMPLIGHT
+  if (firstLetter.defined.fontFamily && publisherFonts != PublisherFonts::Off) {
+    dropCap.fontFamily = firstLetter.fontFamily;
+  }
+#endif
 }
 
 namespace {
@@ -744,11 +749,18 @@ void ChapterHtmlSlimParser::layoutCurrentBlock(const bool includeLastLine) {
   currentTextBlock->setRaggedIfNarrow(renderer, layoutFontId, effectiveWidth);
 #endif
   bool topSpacingApplied = wordsExtractedInBlock != 0;
+#if LAMPLIGHT
+  const auto applyTopSpacing = [this, &topSpacingApplied, layoutFontId]() {
+#else
   const auto applyTopSpacing = [this, &topSpacingApplied]() {
+#endif
     if (topSpacingApplied) return;
     const auto& style = currentTextBlock->getBlockStyle();
     if (style.marginTop > 0) currentPageNextY += style.marginTop;
     if (style.paddingTop > 0) currentPageNextY += style.paddingTop;
+#if LAMPLIGHT
+    alignToLineGrid(layoutFontId, style.paddingTop);
+#endif
     topSpacingApplied = true;
   };
   const auto emitLine = [this, &applyTopSpacing](std::unique_ptr<TextBlock> textBlock, const uint32_t offset) {
@@ -775,10 +787,12 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
   char text[MAX_DROP_CAP_BYTES + 1];
   memcpy(text, dropCap.text, sizeof(text));
   const EpdFontFamily::Style capStyle = dropCap.bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+  const uint32_t capFamily =
+      dropCap.fontFamily != 0 ? dropCap.fontFamily : currentTextBlock->getBlockStyle().fontFamily;
   dropCap = DropCapState{};
 
   // Enlarging the family's largest built-in size keeps outlines smoothest.
-  const int capFontId = fontIdFor(3.0f, currentTextBlock->getBlockStyle().fontFamily);
+  const int capFontId = fontIdFor(3.0f, capFamily);
   const int lineHeight = renderer.getLineHeight(layoutFontId, lineCompression);
   const int ascender = renderer.getFontAscenderSize(layoutFontId);
   int32_t advanceFP = 0;
@@ -794,7 +808,11 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
   const int capHeight = (lines - 1) * lineHeight + bodyCapTop;
   const int scale256 = std::clamp(capHeight * 256 / sourceCapTop, 256, 4096);
 
+#if LAMPLIGHT
+  int capWidth = 7;  // the gap to the text
+#else
   int capWidth = renderer.getSpaceWidth(layoutFontId, EpdFontFamily::REGULAR);
+#endif
   const auto* cursor = reinterpret_cast<const unsigned char*>(text);
   while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
     int top = 0;
@@ -3356,6 +3374,10 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   }
   if (carry > 0) {
     carriedTop = carried[0]->yPos;
+#if LAMPLIGHT
+    carriedTop = static_cast<int16_t>(
+        carriedTop - smallLineShift(static_cast<const PageLine&>(*carried[0]).getBlock()->blockFontId(fontId)));
+#endif
     auto& links = currentPage->links;
     for (auto it = links.begin(); it != links.end();) {
       if (it->y + it->height > carriedTop) {
@@ -3405,11 +3427,44 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   paragraphLinesOnPage = static_cast<uint8_t>(paragraphLines);
 }
 
+#if LAMPLIGHT
+// Smaller type sits on the baseline that body text would have on the same line.
+int ChapterHtmlSlimParser::smallLineShift(const int lineFontId) const {
+  if (lineFontId == fontId ||
+      renderer.getLineHeight(lineFontId, lineCompression) >= renderer.getLineHeight(fontId, lineCompression)) {
+    return 0;
+  }
+  return std::max(0, renderer.getFontAscenderSize(fontId) - renderer.getFontAscenderSize(lineFontId));
+}
+
+// Every page has the same baselines: whatever a heading, a picture or a margin took,
+// a block of body-size or smaller type starts on a whole line.
+void ChapterHtmlSlimParser::alignToLineGrid(const int layoutFontId, const int paddingTop) {
+  const int step = renderer.getLineHeight(fontId, lineCompression);
+  if (tableDepth > 0 || step <= 0 || renderer.getLineHeight(layoutFontId, lineCompression) > step) return;
+  int floor = 0;  // what must stay clear above
+  if (currentPage && !currentPage->elements.empty()) {
+    floor = currentPage->elements.back()->getTag() == TAG_PageLine ? lastLineBottom : currentPageNextY;
+  }
+  if (!boxScopes.empty()) floor += paddingTop;
+  int aligned = (currentPageNextY + step / 2) / step * step;
+  if (aligned < floor) aligned = (floor + step - 1) / step * step;
+  currentPageNextY = static_cast<int16_t>(aligned);
+}
+#endif
+
 void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const uint32_t visibleOffset) {
   if (stopRequested) return;
   const int lineFontId = line->blockFontId(fontId);
   const int rubyShift = line->getRubyShift(renderer.getFontAscenderSize(lineFontId));
-  const int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
+  int spacedHeight = renderer.getLineHeight(lineFontId, lineCompression);
+  int lineShift = 0;
+#if LAMPLIGHT
+  if (tableDepth == 0) {
+    lineShift = smallLineShift(lineFontId);
+    spacedHeight = std::max(spacedHeight, renderer.getLineHeight(fontId, lineCompression));
+  }
+#endif
   // Taller inline words push the shared baseline down.
   const int baseLineHeight = spacedHeight + line->extraAscent(renderer, fontId);
   const int lineHeight = baseLineHeight + rubyShift;
@@ -3448,7 +3503,8 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
       LOG_DBG("EHP", "Dropped page link: %.48s", link.href);
     }
   }
-  auto pageLine = makeUniqueNoThrow<PageLine>(std::move(line), xOffset, currentPageNextY);
+  auto pageLine =
+      makeUniqueNoThrow<PageLine>(std::move(line), xOffset, static_cast<int16_t>(currentPageNextY + lineShift));
   if (!pageLine) {
     LOG_ERR("EHP", "OOM: PageLine");
     return;
@@ -3456,6 +3512,9 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   currentPage->elements.push_back(std::move(pageLine));
   noteContent(currentPageNextY, currentPageNextY + contentHeight);
   currentPageNextY += lineHeight;
+#if LAMPLIGHT
+  lastLineBottom = currentPageNextY;
+#endif
   if (layoutParagraph && paragraphLinesOnPage < UINT8_MAX) paragraphLinesOnPage++;
   if (recentLineCount == MAX_CARRIED_LINES) {
     memmove(recentLineOffsets, recentLineOffsets + 1, sizeof(recentLineOffsets[0]) * (MAX_CARRIED_LINES - 1));
