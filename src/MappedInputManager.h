@@ -137,6 +137,10 @@ class MappedInputManager {
   bool wasHomeGesture() const;
   // Configured one-frame action, independent of the gesture that triggered it.
   HomeButtonAction homeButtonAction() const { return homeAction; }
+#if LAMPLIGHT
+  // Whether the Home key's Night applies on the current screen; elsewhere it means Home.
+  void setNightLightHere(const bool here) const { nightLightHere = here; }
+#endif
   void resetHomeButtonInput() const {
     homeButtonInput.reset();
     deferredHomeAction = HomeButtonAction::Ignore;
@@ -203,6 +207,9 @@ class MappedInputManager {
   mutable bool deferredPowerSleepFrame = false;
   mutable HomeButtonAction homeAction = HomeButtonAction::Ignore;
   mutable HomeButtonAction deferredHomeAction = HomeButtonAction::Ignore;
+#if LAMPLIGHT
+  mutable bool nightLightHere = false;
+#endif
   mutable bool touchHeldOverrideValid = false;
   mutable unsigned long touchHeldOverrideMs = 0;
   mutable unsigned long touchHeldOverrideAt = 0;

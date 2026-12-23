@@ -57,6 +57,8 @@
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "lamplight/LampBoot.h"
+#include "lamplight/LampNight.h"
 #include "network/CrossPointWebServer.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
@@ -596,6 +598,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
   // awake for a long time. SETTINGS.frontlightOn keeps the preference for wake.
+#if LAMPLIGHT
+  if (lamplight::enabled()) LAMP_NIGHT.prepareForSleep();
+#endif
   Frontlight.setOn(false);
 
   // Sleep may end in a power-off (battery death, latch); persist the clock
@@ -873,7 +878,15 @@ void setup() {
                               : slideSwitchOwnsLight()
                                   ? gpio.isToggleSwitchOn()
                                   : (SETTINGS.frontlightOn != 0 && SETTINGS.frontlightRestoreOnWake != 0);
-  Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
+#if LAMPLIGHT
+  if (!recoveryFirmwareMode) lamplight::bootBegin(rebootedFromPanic);
+  if (lamplight::enabled()) {
+    // Dark until LampNight writes the right step, so a wake is never brighter than before.
+    Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, false);
+    LAMP_NIGHT.begin(isSilentReboot ? silentRebootLightOn : SETTINGS.frontlightRestoreOnWake != 0);
+  } else
+#endif
+    Frontlight.begin(SETTINGS.frontlightBrightness, SETTINGS.frontlightWarmth, restoreLightOn);
   // No light to toggle: drop the action so single clicks do not wait for a double click.
   if (!Frontlight.present() && SETTINGS.doublePwrBtn == CrossPointSettings::PWR_FRONTLIGHT) {
     SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
@@ -1007,7 +1020,16 @@ void loop() {
   static unsigned long lastMemPrint = 0;
 
   gpio.setSharedConfirmPowerShortPressEmitsPower(SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP);
+#if LAMPLIGHT
+  mappedInputManager.setNightLightHere(
+      lamplight::enabled() && (activityManager.isForegroundHomeShown() || activityManager.isRemoteReaderContext()));
+#endif
   mappedInputManager.update();
+#if LAMPLIGHT
+  if (mappedInputManager.homeButtonAction() == HomeButtonAction::NightLight) LAMP_NIGHT.toggleNight();
+  lamplight::bootTick();
+  LAMP_NIGHT.tick();
+#endif
 
   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio
   // before anything else.
@@ -1109,6 +1131,15 @@ void loop() {
         } else {
           logSerial.print("LIGHT_ERR\n");
         }
+#if LAMPLIGHT
+      } else if (cmd.startsWith("LIGHTRAW ")) {
+        // CMD:LIGHTRAW hz bits cool warm: one PWM setting, held until the light next changes. Not saved.
+        unsigned hz = 0, bits = 0, cool = 0, warm = 0;
+        const bool ok = sscanf(cmd.c_str() + 9, "%u %u %u %u", &hz, &bits, &cool, &warm) == 4 && hz >= 3000 &&
+                        hz <= 40000 && bits >= 8 && bits <= 13 && cool < 8192 && warm < 8192 &&
+                        Frontlight.writeRaw(hz, bits, cool, warm);
+        logSerial.print(ok ? "LIGHTRAW_OK\n" : "LIGHTRAW_ERR\n");
+#endif
       } else if (cmd == "TAP" || cmd.startsWith("TAP ")) {
         // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
         // top left, held ms milliseconds (default: lifted on the next loop pass).

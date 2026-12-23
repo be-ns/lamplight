@@ -17,6 +17,9 @@ enum class HomeButtonAction : uint8_t {
   ToggleFrontlight,
   CreateClipping,
   FileBrowser,
+#if LAMPLIGHT
+  NightLight,
+#endif
   Count
 };
 

@@ -1,0 +1,138 @@
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+
+// The light's rules, without hardware: steps to PWM, the off/day/night states
+// and fades. docs/lamplight/spec.md, "Light".
+namespace lamplight {
+
+constexpr uint8_t LIGHT_STEPS = 24;
+constexpr uint8_t DIM_STEPS = 8;  // warm light only, on the finer 13-bit timer
+
+struct Pwm {
+  uint32_t hz;
+  uint8_t bits;
+  uint16_t cool;
+  uint16_t warm;
+  bool operator==(const Pwm&) const = default;
+};
+
+struct LightOutput {
+  uint8_t step = 0;    // 0 = off
+  uint8_t warmth = 0;  // 0 = cool, 100 = warm
+  bool operator==(const LightOutput&) const = default;
+};
+
+constexpr Pwm pwmFor(const LightOutput& out) {
+  constexpr uint16_t DIM[DIM_STEPS] = {1, 2, 3, 4, 6, 9, 13, 19};
+  constexpr uint16_t BRIGHT[LIGHT_STEPS - DIM_STEPS] = {3,  4,  6,   9,   14,  20,  30,  45,
+                                                        66, 98, 145, 215, 318, 470, 695, 1023};
+  const uint8_t step = std::min(out.step, LIGHT_STEPS);
+  if (step == 0) return {4882, 13, 0, 0};
+  if (step <= DIM_STEPS) return {4882, 13, 0, DIM[step - 1]};
+  const uint16_t total = BRIGHT[step - DIM_STEPS - 1];
+  const auto warm = static_cast<uint16_t>((total * std::min<uint32_t>(out.warmth, 100) + 50) / 100);
+  return {25000, 10, static_cast<uint16_t>(total - warm), warm};
+}
+
+// CrossPoint's screens speak percent. Every step survives the round trip.
+constexpr uint8_t percentFor(const uint8_t step) {
+  return static_cast<uint8_t>((std::min(step, LIGHT_STEPS) * 100 + LIGHT_STEPS / 2) / LIGHT_STEPS);
+}
+constexpr uint8_t stepFor(const uint8_t percent) {
+  return static_cast<uint8_t>(std::clamp((percent * LIGHT_STEPS + 50) / 100, 1, static_cast<int>(LIGHT_STEPS)));
+}
+
+struct LightState {
+  bool lightOn = false;
+  uint8_t dayStep = 14;
+  uint8_t warmth = 60;
+  uint8_t nightFloorStep = 6;
+  bool isNight = false;
+  bool returnLightOn = false;  // what Night goes back to
+  bool operator==(const LightState&) const = default;
+
+  void toggleNight() {
+    if (isNight) {
+      lightOn = returnLightOn;
+    } else {
+      returnLightOn = lightOn;
+    }
+    isNight = !isNight;
+  }
+
+  // A change by hand always means day, at the value the hand chose.
+  void setByHand(const bool on, const uint8_t step, const uint8_t newWarmth) {
+    isNight = false;
+    lightOn = on;
+    dayStep = std::clamp<uint8_t>(step, 1, LIGHT_STEPS);
+    warmth = std::min<uint8_t>(newWarmth, 100);
+  }
+
+  LightOutput output() const {
+    if (isNight) return {nightFloorStep, 100};
+    if (!lightOn) return {0, warmth};
+    return {dayStep, warmth};
+  }
+
+  // Values from the card may be damaged.
+  void clamp() {
+    dayStep = std::clamp<uint8_t>(dayStep, 1, LIGHT_STEPS);
+    nightFloorStep = std::clamp<uint8_t>(nightFloorStep, 1, LIGHT_STEPS);
+    warmth = std::min<uint8_t>(warmth, 100);
+  }
+};
+
+class LightFade {
+ public:
+  static constexpr uint32_t DOWN_MS = 200;
+  static constexpr uint32_t UP_MS = 600;
+
+  void jump(const LightOutput& target) { from = to = target; }
+
+  void start(const LightOutput& target, const uint32_t now) {
+    from = at(now);
+    to = target;
+    // Off has no color, so a fade in or out keeps the lit end's color.
+    if (from.step == 0) from.warmth = to.warmth;
+    if (to.step == 0) to.warmth = from.warmth;
+    startedAt = now;
+    duration = to.step > from.step ? UP_MS : DOWN_MS;
+  }
+
+  LightOutput at(const uint32_t now) const {
+    if (from == to || now - startedAt >= duration) return to;
+    const auto elapsed = static_cast<int32_t>(now - startedAt);
+    const auto mix = [&](const uint8_t a, const uint8_t b) {
+      return static_cast<uint8_t>(a + (b - a) * elapsed / static_cast<int32_t>(duration));
+    };
+    return {mix(from.step, to.step), mix(from.warmth, to.warmth)};
+  }
+
+  // Call often: a finished fade is forgotten, so it can't replay when millis() wraps.
+  bool settle(const uint32_t now) {
+    if (now - startedAt >= duration) from = to;
+    return from == to;
+  }
+  const LightOutput& target() const { return to; }
+
+ private:
+  LightOutput from;
+  LightOutput to;
+  uint32_t startedAt = 0;
+  uint32_t duration = 0;
+};
+
+// Three crashes in a row turn Lamplight off until a minute of normal use.
+struct SafeMode {
+  static constexpr uint8_t CRASH_LIMIT = 3;
+  static constexpr uint32_t HEALTHY_MS = 60000;
+
+  static constexpr uint8_t countAtBoot(const uint8_t saved, const bool crashed) {
+    return crashed && saved < CRASH_LIMIT ? saved + 1 : std::min(saved, CRASH_LIMIT);
+  }
+  static constexpr bool lamplightAllowed(const uint8_t count) { return count < CRASH_LIMIT; }
+};
+
+}  // namespace lamplight

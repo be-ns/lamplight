@@ -24,6 +24,10 @@ constexpr char latestReleaseUrl[] = "https://api.github.com/repos/crosspoint-rea
 }  // namespace
 
 OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
+#if LAMPLIGHT
+  // CrossPoint's releases would replace Lamplight.
+  return NO_UPDATE;
+#endif
   LOG_DBG("OTA", "Checking for update (current: %s)", CROSSPOINT_VERSION);
 
   // Stream the ~32KB release JSON straight into the parser as it arrives.
