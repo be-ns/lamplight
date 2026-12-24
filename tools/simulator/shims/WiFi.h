@@ -63,11 +63,14 @@ class WiFiClass {
   const char* getHostname() { return host.c_str(); }
   void setScanMethod(wifi_scan_method_t) {}
   void setSortMethod(wifi_sort_method_t) {}
-  int16_t scanNetworks(bool = false, bool = false, bool = false, uint32_t = 300) {
+  // Two seconds, and nobody out there. An async scan runs beside the caller.
+  int16_t scanNetworks(bool async = false, bool = false, bool = false, uint32_t = 300) {
+    scanEndsAt_ = millis() + 2000;
+    if (async) return WIFI_SCAN_RUNNING;
     delay(2000);
     return 0;
   }
-  int16_t scanComplete() { return 0; }
+  int16_t scanComplete() { return millis() < scanEndsAt_ ? WIFI_SCAN_RUNNING : 0; }
   void scanDelete() {}
   String SSID() const { return String(); }
   String SSID(uint8_t) const { return String(); }
@@ -100,6 +103,7 @@ class WiFiClass {
   }
 
  private:
+  uint32_t scanEndsAt_ = 0;
   wifi_mode_t current = WIFI_MODE_NULL;
   bool joining = false;
   String host = "lamplight";
