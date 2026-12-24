@@ -15,3 +15,11 @@
 | Below 32 letters a line | Ragged right, at most two hyphens in a row | Justified text needs room to hide its spare space |
 | Right-to-left, CJK, ruby and shaped scripts | Keep CrossPoint's own line breakers | They were written for those scripts |
 | Page caches | Versions are CrossPoint's plus 100 | Neither firmware reads the other's pages from a shared card |
+| What may be the author's text (`press`) | Stays in the EPUB with a note; only a class, never an id, marks a box | Sites make ids from headings, and a line too many is better than one that is gone |
+| Everything taken out of an article (`press`) | A line in `press-report.json` | Nobody should have to find out by reading |
+| Article without a date (`press`) | Not built | The last page has to show the date |
+| Number of an article (`press`) | Given once, never changed, also when the issue grows | It is in the file's name, and the reader knows its place in a book by the name |
+| Signs the fonts lack (`press`) | ✓ becomes √ and ✗ becomes ×; a table with others becomes text | In a picture both would be the same empty box, so yes would read as no |
+| Folders inside a git repository (`press`) | Refused unless git ignores them | Article text must never be committed |
+| Books over Wi-Fi (`press`) | A list on the reader of what was sent, as SHA-256 | The size alone misses a corrected number, and sending everything loses your place |
+| Footnotes in lessons (`press`) | Refused; links go on a last page | A lesson is five short pages, and a note would need a sixth to jump to |
