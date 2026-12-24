@@ -58,7 +58,7 @@ See `examples/why-ice-floats.md`. A lesson has a title, one line under it if you
 ## Tests
 
 ```sh
-python3 -m unittest discover -s test -p "test_press*.py"
+python3 -m unittest discover -s tools/test -p "test_press*.py"
 ```
 
 They use an invented magazine on a local server and never the real site.

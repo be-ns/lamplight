@@ -1,7 +1,7 @@
 """Tests of tools/press against an invented magazine on a local server. Nothing here uses the network.
 
     pip install -r tools/press/requirements.txt
-    python3 -m unittest discover -s test -p "test_press*.py"
+    python3 -m unittest discover -s tools/test -p "test_press*.py"
 """
 
 import io
@@ -16,8 +16,8 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "test")]
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "test")]
 
 import lxml.etree
 import lxml.html
