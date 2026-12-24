@@ -350,6 +350,8 @@ class ReaderCase(unittest.TestCase):
             self.addCleanup(self.keep)
 
     def keep(self):
+        if not self.out.exists():  # a test that called setUp again has removed this folder by now, or never used it
+            return
         to = pathlib.Path(KEEP) / self.id()
         shutil.rmtree(to, ignore_errors=True)
         shutil.copytree(self.out, to, ignore=shutil.ignore_patterns("card.img", "state.bin"))
