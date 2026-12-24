@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 
+#include "Epub/LampLayout.h"
 #include "Epub/css/CssStyle.h"
 
 /**
@@ -46,6 +47,10 @@ struct BlockStyle {
   bool pageBreakAfter = false;
   // Headings: keep the block's last lines on the page with whatever follows. Layout-time only.
   bool keepWithNext = false;
+#if LAMPLIGHT
+  // A caption: its first lines take the picture above them along to the next page. Layout-time only.
+  bool caption = false;
+#endif
 
   // Combined insets (margin + padding)
   [[nodiscard]] int16_t leftInset() const { return marginLeft + paddingLeft; }
@@ -155,6 +160,13 @@ struct BlockStyle {
       blockStyle.alignment = blockStyle.textAlignDefined ? cssStyle.textAlign : CssTextAlign::Justify;
     } else {
       blockStyle.alignment = paragraphAlignment;
+#if LAMPLIGHT
+      // The setting is about running text. Lines that the book centers or sets to the right stay there.
+      if (lamplight::layoutOn && cssStyle.hasTextAlign() &&
+          (cssStyle.textAlign == CssTextAlign::Center || cssStyle.textAlign == CssTextAlign::Right)) {
+        blockStyle.alignment = cssStyle.textAlign;
+      }
+#endif
     }
     blockStyle.pageBreakBefore = cssStyle.hasPageBreakBefore() && cssStyle.pageBreakBefore;
     blockStyle.pageBreakAfter = cssStyle.hasPageBreakAfter() && cssStyle.pageBreakAfter;

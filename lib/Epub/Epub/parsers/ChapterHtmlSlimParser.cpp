@@ -54,12 +54,21 @@ constexpr uint8_t TABLE_ROW_SEPARATOR_THICKNESS = 1;
 constexpr int16_t TABLE_MIN_CELL_WIDTH_LINE_HEIGHTS = 3;
 
 constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
+#if LAMPLIGHT
+constexpr const char* BLOCK_TAGS[] = {"p", "li", "div", "br", "blockquote", "ul", "ol", "pre", "figure", "figcaption"};
+#else
 constexpr const char* BLOCK_TAGS[] = {"p", "li", "div", "br", "blockquote", "ul", "ol", "pre", "figure"};
+#endif
 constexpr const char* BOLD_TAGS[] = {"b", "strong"};
 constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
 constexpr const char* LINETHROUGH_TAGS[] = {"del", "s", "strike"};
 constexpr const char* IMAGE_TAGS[] = {"img", "image"};
+#if LAMPLIGHT
+bool isCaption(const char* name, const std::string& classes) {
+  return strcmp(name, "figcaption") == 0 || classes.find("caption") != std::string::npos;
+}
+#endif
 bool isWhitespace(const char c) { return c == ' ' || c == '\r' || c == '\n' || c == '\t'; }
 
 std::string trimAndNormalize(const std::string& str) {
@@ -746,7 +755,11 @@ void ChapterHtmlSlimParser::layoutCurrentBlock(const bool includeLastLine) {
   const uint16_t effectiveWidth =
       (horizontalInset < viewportWidth) ? static_cast<uint16_t>(viewportWidth - horizontalInset) : viewportWidth;
 #if LAMPLIGHT
-  currentTextBlock->setRaggedIfNarrow(renderer, layoutFontId, effectiveWidth);
+  if (layoutFontId != narrowestJustifiedFont) {
+    narrowestJustified = ParsedText::narrowestJustified(renderer, layoutFontId);
+    narrowestJustifiedFont = layoutFontId;
+  }
+  currentTextBlock->setRaggedIfNarrow(narrowestJustified, effectiveWidth);
 #endif
   bool topSpacingApplied = wordsExtractedInBlock != 0;
 #if LAMPLIGHT
@@ -850,6 +863,9 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
   blockStyle.textIndent = 0;
   blockStyle.textIndentDefined = true;
   blockStyle.marginLeft = static_cast<int16_t>(blockStyle.marginLeft + capWidth);
+#if LAMPLIGHT
+  currentTextBlock->setWidthBelow(effectiveWidth);
+#endif
   currentTextBlock->layoutAndExtractLines(renderer, layoutFontId, static_cast<uint16_t>(effectiveWidth - capWidth),
                                           emitLine, includeLastLine, characterSpacing, wordSpacingPercent, lines,
                                           &stopRequested);
@@ -1210,7 +1226,12 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
   out = TableColumnMeasure{};
   constexpr size_t MAX_SCAN_BYTES = 32 * 1024;
   const bool sdFont = renderer.isSdCardFont(fontId);
+#if LAMPLIGHT
+  const int spaceWidth =
+      std::max(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), ParsedText::minWordGapOf(renderer, fontId));
+#else
   const int spaceWidth = renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR);
+#endif
 
   char buffer[96];
   char word[40];
@@ -1828,8 +1849,13 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       tableCellBlockStyle.isRtl = cssStyle.direction == CssTextDirection::Rtl;
     }
 
+#if LAMPLIGHT
+    const uint8_t cellIndent = lamplight::layoutOn ? 0 : self->paragraphIndentSpaces;
+#else
+    const uint8_t cellIndent = self->paragraphIndentSpaces;
+#endif
     self->currentTextBlock = makeUniqueNoThrow<ParsedText>(self->hyphenationEnabled, self->focusReadingEnabled,
-                                                           tableCellBlockStyle, self->paragraphIndentSpaces);
+                                                           tableCellBlockStyle, cellIndent);
     if (!self->currentTextBlock) {
       LOG_ERR("EHP", "OOM: table cell");
       self->skipUntilDepth = self->depth;
@@ -2343,6 +2369,14 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       }
       self->currentCssStyle = cssStyle;
       auto blockStyle = userAlignmentBlockStyle;
+#if LAMPLIGHT
+      if (isCaption(name, classAttr)) self->captionUntilDepth = std::min(self->captionUntilDepth, self->depth);
+      blockStyle.caption = self->captionUntilDepth <= self->depth;
+      if (blockStyle.caption && lamplight::layoutOn && !cssStyle.hasTextAlign()) {
+        blockStyle.alignment = CssTextAlign::Center;
+        blockStyle.textAlignDefined = true;
+      }
+#endif
       self->applyBlockFontScale(blockStyle, cssStyle, name);
       self->openBoxScope(blockStyle, cssStyle);
       const auto accumulated =
@@ -2984,6 +3018,9 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   if (self->boldUntilDepth == self->depth) {
     self->boldUntilDepth = INT_MAX;
   }
+#if LAMPLIGHT
+  if (self->captionUntilDepth == self->depth) self->captionUntilDepth = INT_MAX;
+#endif
 
   // Leaving heading: the block opened after it hyphenates again
   if (self->headingDepth == self->depth) {
@@ -3352,6 +3389,38 @@ bool ChapterHtmlSlimParser::canCarry(const size_t carry) const {
   return true;
 }
 
+#if LAMPLIGHT
+// True when a caption is about to leave the page of the picture just above it, and both fit on the next one.
+bool ChapterHtmlSlimParser::pictureGoesAlong(const size_t carry, const int nextLineHeight) const {
+  if (!lamplight::layoutOn || !currentTextBlock || !currentTextBlock->getBlockStyle().caption || !currentPage ||
+      carry != paragraphLinesOnPage) {
+    return false;
+  }
+  const auto& elements = currentPage->elements;
+  if (elements.size() < carry + 2) return false;  // the picture has the page to itself
+  const auto& picture = elements[elements.size() - 1 - carry];
+  const int step = renderer.getLineHeight(fontId, lineCompression);
+  return picture->getTag() == TAG_PageImage &&
+         currentPageNextY - picture->yPos + step + nextLineHeight <= viewportHeight;
+}
+
+// After breakPageCarryingLines(): sets the picture at the top of the new page and its caption below it, on the grid.
+void ChapterHtmlSlimParser::movePictureWithCaption(std::unique_ptr<PageElement> picture, const size_t lines) {
+  const int step = std::max(1, renderer.getLineHeight(fontId, lineCompression));
+  const int height = static_cast<const PageImage&>(*picture).getImageBlock().getHeight();
+  const auto down = static_cast<int16_t>((height + step - 1) / step * step);
+  auto& elements = currentPage->elements;
+  for (size_t i = elements.size() - lines; i < elements.size(); ++i) {
+    elements[i]->yPos = static_cast<int16_t>(elements[i]->yPos + down);
+  }
+  for (PageLink& link : currentPage->links) link.y = static_cast<int16_t>(link.y + down);
+  picture->yPos = 0;
+  elements.insert(elements.begin(), std::move(picture));
+  currentPageNextY = static_cast<int16_t>(currentPageNextY + down);
+  noteContent(0, currentPageNextY);
+}
+#endif
+
 // Completes the page, moving its last `carry` lines (validated by canCarry) and their
 // link areas to the top of the next page with their spacing intact.
 void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const size_t paragraphLines,
@@ -3482,7 +3551,21 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   if (currentPageNextY + contentHeight > viewportHeight) {
     size_t paragraphLines = 0;
     const size_t carry = linesToCarry(paragraphLines);
+#if LAMPLIGHT
+    if (pictureGoesAlong(carry, contentHeight)) {
+      // Lift the picture out from under its caption's lines, then put it back above them.
+      auto& elements = currentPage->elements;
+      auto picture = std::move(elements[elements.size() - 1 - carry]);
+      elements.erase(elements.end() - 1 - static_cast<ptrdiff_t>(carry));
+      breakPageCarryingLines(carry, paragraphLines, visibleOffset);
+      if (stopRequested || !currentPage) return;
+      movePictureWithCaption(std::move(picture), carry);
+    } else {
+      breakPageCarryingLines(carry, paragraphLines, visibleOffset);
+    }
+#else
     breakPageCarryingLines(carry, paragraphLines, visibleOffset);
+#endif
     if (stopRequested) return;
   }
   setCurrentPageVisibleOffset(visibleOffset);

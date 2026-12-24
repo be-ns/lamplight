@@ -22,3 +22,11 @@
 | Small headings and captions | Take a whole body line and share its baseline | The rhythm of the page stays |
 | Night and Display fonts | Not offered in font lists | They are weights of one face, not choices |
 | Fonts missing from the card | The choice is kept and Noto Sans stands in | Copying the fonts later just works |
+| Korean | Keeps CrossPoint's line breaker | It splits words between syllables, without a hyphen |
+| Web addresses | Break after a slash or before a mark, never with a hyphen | A hyphen would look like a part of the address |
+| A line with no good break | Stays short instead of stretching past 1.3 em a gap | One torn line is worse than one short line |
+| Centered lines | Balanced, and words stay whole | Titles and standfirsts |
+| Fewer than 32 letters a line | Measured in the font in use | Wide faces get there at a smaller size |
+| The book's indent and centered text | Win over the reader settings | The settings are for running text that doesn't say |
+| Table cells | No first-line indent | It made short rows wrap |
+| A picture and its caption | Move to the next page together | Unless the picture has the page to itself |

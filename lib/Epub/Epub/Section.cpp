@@ -96,7 +96,7 @@ namespace {
 // v81: Support final shaping of Arabic ae (U+06D5)
 #if LAMPLIGHT
 // CrossPoint's version plus 100, so neither firmware reads the other's pages from a shared card.
-constexpr uint8_t SECTION_FILE_VERSION = 182;
+constexpr uint8_t SECTION_FILE_VERSION = 183;
 #else
 constexpr uint8_t SECTION_FILE_VERSION = 81;
 #endif

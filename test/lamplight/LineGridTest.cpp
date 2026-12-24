@@ -1,8 +1,10 @@
+#include <Epub.h>
 #include <Epub/Page.h>
 #include <GfxRenderer.h>
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,7 @@ class LineGridTest : public ::testing::Test {
   GfxRenderer renderer;
   CssParser css{"/tmp"};
   std::vector<std::unique_ptr<Page>> pages;
+  std::shared_ptr<Epub> epub;
 
   void SetUp() override {
     renderer.fontLineHeights = {{0, 31}, {SMALL_FONT, 21}, {LARGE_FONT, 62}};
@@ -58,8 +61,8 @@ class LineGridTest : public ::testing::Test {
     const std::string html = "<html><body>" + body + "</body></html>";
     file.write(html.data(), html.size());
     file.close();
-    ChapterHtmlSlimParser parser{nullptr, path, renderer, 0,  1.1f, false, 0,  424,     684, false,
-                                 false,   {},   true,     "", "",   0,     {}, nullptr, &css};
+    ChapterHtmlSlimParser parser{epub,  path, renderer, 0,  1.1f, false, 0,  424,     684, false,
+                                 false, {},   true,     "", "",   0,     {}, nullptr, &css};
     parser.publisherFonts = PublisherFonts::All;
     parser.completePageFn = [this](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t) {
       pages.push_back(std::move(page));
@@ -203,6 +206,113 @@ TEST_F(LineGridTest, DropCapUsesTheFontOfItsOwnRule) {
 }
 
 // Safe mode sets the page the way CrossPoint does.
+// Columns are planned with the same space between words that the text is set with.
+TEST_F(LineGridTest, TableRowsThatFitStayOnOneLine) {
+  renderer.spaceAdvance = 5;
+  renderer.glyphAdvance = [](const uint32_t cp) { return cp == ' ' ? 5 : 10; };
+  int checked = 0;
+  for (int letters = 10; letters <= 30; ++letters) {
+    pages.clear();
+    layOut("<table><tr><td>a bb a bb " + std::string(letters, 'c') + "</td><td>a bb a b</td></tr></table>");
+    std::set<int> rows;
+    for (const Line& line : lines()) rows.insert(line.y);
+    const int natural = (letters + 6) * 10 + 4 * 7 + 5 * 10 + 3 * 7 + 4 * 4;  // letters, spaces and padding
+    if (natural > 424) continue;
+    EXPECT_EQ(rows.size(), 1u) << letters << " letters, " << natural << " px";
+    ++checked;
+  }
+  EXPECT_GT(checked, 12);
+}
+
+TEST_F(LineGridTest, TheBooksOwnIndentCounts) {
+  layOut("<p class='none'>" + words(20) + "</p><p class='wide'>" + words(20) + "</p><p>" + words(20) + "</p>",
+         ".none { text-indent: 0; } .wide { text-indent: 1.5em; }");
+  std::vector<int> starts;
+  for (const auto& page : pages) {
+    for (const auto& element : page->elements) {
+      const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+      if (block.wordXpos(0) > 0 || starts.empty()) starts.push_back(block.wordXpos(0));
+    }
+  }
+  // None, one and a half em, and the reader's own setting for a paragraph that doesn't say.
+  EXPECT_EQ(starts, (std::vector<int>{0, BODY_ASCENDER * 3 / 2, 14}));
+}
+
+TEST_F(LineGridTest, LinesThatTheBookCentersStayCentered) {
+  layOut("<div class='open'><p>word</p></div><p class='right'>word</p><p class='left'>" + words(30) + "</p>",
+         ".open { text-align: center; } .right { text-align: right; } .left { text-align: left; }");
+  std::vector<const TextBlock*> blocks;
+  for (const auto& element : pages[0]->elements) {
+    blocks.push_back(static_cast<const PageLine&>(*element).getBlock());
+  }
+  EXPECT_EQ(blocks[0]->wordXpos(0), (424 - 32) / 2);
+  EXPECT_EQ(blocks[1]->wordXpos(0), 424 - 32);
+  EXPECT_EQ(blocks[2]->getBlockStyle().alignment, CssTextAlign::Justify) << "running text follows the setting";
+}
+
+// A picture of 300 px and what stands above and below it.
+struct Placed {
+  size_t page;
+  int y;
+};
+class CaptionTest : public LineGridTest {
+ protected:
+  Placed picture{99, 0};
+  std::vector<Placed> caption;
+
+  void layOutFigure(const int linesAbove, const int captionWords, const char* figure = "figcaption") {
+    epub = std::make_shared<Epub>();
+    epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 100, 0, 44, 1};
+    Epub::enableGifProbeForTest = true;
+    pages.clear();
+    caption.clear();
+    std::string above;
+    for (int i = 0; i < linesAbove; ++i) above += "<p>above</p>";
+    std::string below;
+    for (int i = 0; i < captionWords; ++i) below += "caption ";
+    layOut(above + "<figure><img src='a.gif'/><" + figure + " class='caption'>" + below + "</" + figure +
+           "></figure><p>after</p>");
+    Epub::enableGifProbeForTest = false;
+    for (size_t page = 0; page < pages.size(); ++page) {
+      for (const auto& element : pages[page]->elements) {
+        if (element->getTag() == TAG_PageImage) picture = {page, element->yPos};
+        if (element->getTag() != TAG_PageLine) continue;
+        const auto& block = *static_cast<const PageLine&>(*element).getBlock();
+        if (std::string(block.wordText(0)) == "caption") caption.push_back({page, element->yPos});
+      }
+    }
+  }
+};
+
+TEST_F(CaptionTest, PictureAndCaptionShareAPage) {
+  for (const char* tag : {"figcaption", "p"}) {
+    for (int above = 0; above <= 20; ++above) {
+      for (const int captionWords : {3, 12, 20, 40}) {
+        layOutFigure(above, captionWords, tag);
+        ASSERT_FALSE(caption.empty());
+        EXPECT_EQ(caption[0].page, picture.page) << tag << " " << above << " lines above, " << captionWords << " words";
+        EXPECT_GE(caption[0].y, picture.y + 300) << above;
+        for (const Placed& line : caption) EXPECT_EQ(line.y % STEP, 0) << above;
+        size_t all = 0;
+        for (const Line& line : lines()) all += line.y >= 0;
+        EXPECT_EQ(all, above + caption.size() + 1) << "every line is there once";
+      }
+    }
+  }
+}
+
+TEST_F(CaptionTest, PlainTextLeavesThePictureWhereItIs) {
+  epub = std::make_shared<Epub>();
+  epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 100, 0, 44, 1};
+  Epub::enableGifProbeForTest = true;
+  std::string above;
+  for (int i = 0; i < 11; ++i) above += "<p>above</p>";
+  layOut(above + "<div><img src='a.gif'/></div><p>after</p>");
+  Epub::enableGifProbeForTest = false;
+  ASSERT_EQ(pages.size(), 2u);
+  EXPECT_EQ(pages[0]->elements.back()->getTag(), TAG_PageImage);
+}
+
 TEST_F(LineGridTest, SafeModeLeavesTheGrid) {
   lamplight::layoutOn = false;
   layOut("<p>One.</p><h2>Heading</h2><p>Two.</p>", "h2 { font-size: 0.67em; margin: 1.3em 0 0 0; }");

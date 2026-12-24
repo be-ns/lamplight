@@ -21,6 +21,7 @@
 #include "Epub/css/CssStyle.h"
 
 class Page;
+class PageElement;
 class GfxRenderer;
 class Epub;
 
@@ -36,6 +37,9 @@ class ChapterHtmlSlimParser {
   int depth = 0;
   int skipUntilDepth = INT_MAX;
   int boldUntilDepth = INT_MAX;
+#if LAMPLIGHT
+  int captionUntilDepth = INT_MAX;
+#endif
   int italicUntilDepth = INT_MAX;
   // Depth of the open h1-h6, INT_MAX outside one. Blocks started inside it are not
   // hyphenated: a title split across lines mid-word reads badly.
@@ -165,12 +169,18 @@ class ChapterHtmlSlimParser {
   uint32_t recentLineOffsets[MAX_CARRIED_LINES] = {};  // visible offsets of this page's last lines, newest last
   uint8_t recentLineCount = 0;
 #if LAMPLIGHT
-  int16_t lastLineBottom = 0;  // where the page's last text line ends, spacing included
+  int16_t lastLineBottom = 0;      // where the page's last text line ends, spacing included
+  int narrowestJustifiedFont = 0;  // ParsedText::narrowestJustified() of the font measured last
+  int narrowestJustified = 0;
 #endif
   size_t linesToCarry(size_t& paragraphLines) const;
   size_t keepWithNextCarry() const;
   bool canCarry(size_t carry) const;
   void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset);
+#if LAMPLIGHT
+  bool pictureGoesAlong(size_t carry, int nextLineHeight) const;
+  void movePictureWithCaption(std::unique_ptr<PageElement> picture, size_t lines);
+#endif
   std::vector<BoxScope> boxScopes;
   static constexpr size_t MAX_GRID_TABLE_COLUMNS = 4;
   // ponytail: buffer at most 160 tokens / 2 KB per row; larger rows use stacked flow.
