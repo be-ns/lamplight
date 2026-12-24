@@ -16,7 +16,7 @@ Lamplight is a fork of [CrossPoint Reader](https://github.com/crosspoint-reader/
 | Line breaking for whole paragraphs, hanging punctuation | Written, tested with Alegreya's widths and on the simulator, never run on a reader |
 | Day and night ink, page frame, line grid, drop cap | Written, tested, run on the simulator, never run on a reader |
 | Screens, reading queue | Specified, not written |
-| `press`, which turns articles and notes into EPUBs | Specified, not written |
+| `press`, which turns articles and notes into EPUBs | Works on an invented magazine, not yet run on the real site: `tools/press/README.md` |
 
 For now, the `x4pro` build is CrossPoint at commit `8be00a4d` with Lamplight's light and page. The other devices build as plain CrossPoint.
 
@@ -39,6 +39,8 @@ pio run -e x4pro
 ```
 
 This uses PlatformIO with the pioarduino platform, as CrossPoint does. Unit tests: `pio run -t unit-tests`.
+
+No reader at hand? `tools/simulator` runs the firmware on Linux and takes screenshots.
 
 Fonts need Python 3 with `fonttools`:
 

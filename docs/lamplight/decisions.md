@@ -36,3 +36,11 @@
 | Night on a page with a picture | One fast refresh, then the picture's grays | Without the second step the dark half of a photo turns solid black |
 | A Night tap and the cleaning refresh | A tap never sets one off and never counts as a page | The flash would come exactly when you asked for dark |
 | Tests on the simulator | `test/lampsim`, run with the real firmware and compared by pixels and refreshes | Unit tests did not see any of the faults found there |
+| What may be the author's text (`press`) | Stays in the EPUB with a note; only a class, never an id, marks a box | Sites make ids from headings, and a line too many is better than one that is gone |
+| Everything taken out of an article (`press`) | A line in `press-report.json` | Nobody should have to find out by reading |
+| Article without a date (`press`) | Not built | The last page has to show the date |
+| Number of an article (`press`) | Given once, never changed, also when the issue grows | It is in the file's name, and the reader knows its place in a book by the name |
+| Signs the fonts lack (`press`) | ✓ becomes √ and ✗ becomes ×; a table with others becomes text | In a picture both would be the same empty box, so yes would read as no |
+| Folders inside a git repository (`press`) | Refused unless git ignores them | Article text must never be committed |
+| Books over Wi-Fi (`press`) | A list on the reader of what was sent, as SHA-256 | The size alone misses a corrected number, and sending everything loses your place |
+| Footnotes in lessons (`press`) | Refused; links go on a last page | A lesson is five short pages, and a note would need a sixth to jump to |

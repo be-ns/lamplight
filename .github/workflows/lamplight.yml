@@ -1,0 +1,25 @@
+name: Lamplight
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  press:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install the libraries of press
+        run: pip install -r tools/press/requirements.txt
+
+      - name: Test press
+        run: python3 -m unittest discover -s tools/test -p "test_press*.py"
