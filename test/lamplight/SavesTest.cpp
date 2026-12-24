@@ -1,6 +1,5 @@
-#include <gtest/gtest.h>
-
 #include <Serialization/LampSaves.h>
+#include <gtest/gtest.h>
 
 using lamplight::saves::news;
 using lamplight::saves::Notice;
