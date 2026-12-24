@@ -3,16 +3,19 @@
 import io
 import uuid
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from functools import lru_cache
 from html import escape
 from pathlib import Path
 
+import lxml.etree
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
 from . import files
 from .sheet import STYLE
+from .words import tag
 
 XHTML = """<?xml version="1.0" encoding="utf-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="en" lang="en">
@@ -49,7 +52,7 @@ def _font(path: Path) -> bytes:
 
 def cut_font(path: Path, text: str) -> bytes:
     """The font with only the letters it is used for: a few kilobytes instead of 270."""
-    font = TTFont(io.BytesIO(_font(path)))
+    font = TTFont(io.BytesIO(_font(path)), recalcTimestamp=False)
     options = subset.Options(notdef_outline=True, name_IDs=["*"], layout_features=["kern", "liga"])
     cutter = subset.Subsetter(options)
     cutter.populate(text=text + text.upper() + " H")  # The firmware measures capitals by H.
@@ -74,6 +77,20 @@ def write(path: Path, book: Book, display: Path) -> None:
         for name, body in contents.items():
             _add(out, name, body, zipfile.ZIP_STORED if name.startswith("images/") else zipfile.ZIP_DEFLATED)
     files.write(path, data.getvalue())
+
+
+def read(path: Path) -> tuple[dict[str, str], dict[str, bytes]]:
+    """The facts and files of a book press wrote: its title, source and date, and every part by name.
+
+    Raises ValueError if it can't be read.
+    """
+    try:
+        with zipfile.ZipFile(path) as book:
+            parts = {name: book.read(name) for name in book.namelist()}
+        package = lxml.etree.fromstring(parts["content.opf"])
+    except (OSError, KeyError, zipfile.BadZipFile, zlib.error, lxml.etree.XMLSyntaxError) as error:
+        raise ValueError(f"{path.name} can't be read: {error}") from error
+    return {tag(fact): fact.text or "" for fact in package.iter("{http://purl.org/dc/elements/1.1/}*")}, parts
 
 
 def _add(out: zipfile.ZipFile, name: str, data: bytes, how: int = zipfile.ZIP_DEFLATED) -> None:

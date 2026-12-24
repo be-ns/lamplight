@@ -3,21 +3,27 @@
 import io
 import json
 import math
+import re
 from collections.abc import Callable
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 
 import segno
+from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 from .fetch import Missing
 from .sheet import HEIGHT, LINE, PICTURE_HEIGHT, WIDTH
-from .words import count
+from .words import SIGNS, count
 
 CAPTION_LETTERS = 30  # A safe number of italic letters on one caption line.
 READABLE = range(26, 15, -2)  # Letter sizes tried for a table picture, in pixels.
 AXIS_SHARE = 0.03
 UNREADABLE = (OSError, ValueError, SyntaxError, Image.DecompressionBombError)
+TURN = Image.Transpose
+UPRIGHT = {2: TURN.FLIP_LEFT_RIGHT, 3: TURN.ROTATE_180, 4: TURN.FLIP_TOP_BOTTOM, 5: TURN.TRANSPOSE,
+           6: TURN.ROTATE_270, 7: TURN.TRANSVERSE, 8: TURN.ROTATE_90}  # By the camera's note, EXIF 0x0112.
 
 
 def fit(data: bytes, tall: int = PICTURE_HEIGHT) -> tuple[bytes, bool]:
@@ -26,7 +32,13 @@ def fit(data: bytes, tall: int = PICTURE_HEIGHT) -> tuple[bytes, bool]:
     The type is read from the bytes. Pictures are never enlarged: a small one gets white margins,
     and a wide one is only turned when that shows more of it.
     """
-    picture = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+    picture = Image.open(io.BytesIO(data))
+    turn = UPRIGHT.get(picture.getexif().get(0x0112))
+    if turn is not None:
+        picture = picture.transpose(turn)
+    if picture.mode[0] in "IF":  # 16 bits or more. A plain conversion makes everything above 255 white.
+        lightest = max(1, picture.getextrema()[1])
+        picture = picture.convert("F").point(lambda value: value * (255 / lightest))
     if picture.has_transparency_data:
         paper = Image.new("RGBA", picture.size, "white")
         picture = Image.alpha_composite(paper, picture.convert("RGBA"))
@@ -62,7 +74,10 @@ def png(picture: Image.Image) -> bytes:
 
 
 def qr(text: str) -> bytes:
-    """A QR code of about 240 pixels, in black and white."""
+    """A QR code in black and white: about 240 pixels, or more if the address is long.
+
+    Raises segno.DataOverflowError when it is too long for any code.
+    """
     rows = [bytes(row) for row in segno.make(text, micro=False, error="m").matrix]
     side = len(rows) + 8  # Four quiet modules on every side.
     code = Image.new("1", (side, side), 1)
@@ -70,12 +85,13 @@ def qr(text: str) -> bytes:
         for x, dark in enumerate(row):
             if dark:
                 code.putpixel((x + 4, y + 4), 0)
-    scale = max(3, 240 // side)
+    scale = min(max(3, 240 // side), WIDTH // side)
     return png(on_page(code.resize((side * scale, side * scale), Image.Resampling.NEAREST)))
 
 
 def table(rows: list[list[str]], header: bool, regular: Path, bold: Path) -> list[bytes] | None:
     """A wide table as one or more pictures on their side, or None when it can't be made readable."""
+    rows = [[cell.translate(SIGNS) for cell in row] for row in rows]
     long, gap = PICTURE_HEIGHT, 14
     columns = len(rows[0])
     for size in READABLE:
@@ -137,6 +153,17 @@ def wrap(text: str, face, width: float) -> list[str]:
     return lines
 
 
+@lru_cache(maxsize=4)
+def letters(font: Path) -> frozenset[int]:
+    with TTFont(font, lazy=True) as opened:
+        return frozenset(opened.getBestCmap())
+
+
+def lacking(text: str, font: Path) -> str:
+    """The signs in the text that a font doesn't have. It would show the same box for all of them."""
+    return " ".join(sorted({c for c in text if c.isprintable() and not c.isspace() and ord(c) not in letters(font)}))
+
+
 def redraw(folder: Path, name: str) -> tuple[bytes | None, str]:
     """A hand-made redraw of a chart and an empty string, or None and why it is not used.
 
@@ -179,17 +206,24 @@ class Pictures:
         self.notes: list[str] = []
         self.seen = 0
 
+    @property
+    def body_font(self) -> Path:
+        return self.fonts / "LamplightDay" / "LamplightDay-Regular.ttf"
+
     def picture(self, address: str, alt: str, caption: str) -> str:
+        """`caption` is markup, here and in the other methods."""
         self.seen += 1
         name = f"{self.name}-{self.seen}"
-        lines = math.ceil(len(caption) / CAPTION_LETTERS)
+        lines = math.ceil(len(re.sub("<[^>]*>", "", caption)) / CAPTION_LETTERS)
         room = HEIGHT - lines * LINE - 12  # The caption stays on the picture's page if that costs little.
         try:
-            data, turned = fit(self.load(address), min(PICTURE_HEIGHT, room) if room >= 480 else PICTURE_HEIGHT)
-        except (Missing, *UNREADABLE) as error:
-            reason = "press can't read this kind of picture" if not isinstance(error, Missing) else error
-            self.notes.append(f"picture {name} left out: {reason}")
-            return made(f"Picture not available. {alt}".strip()) + captioned(caption)
+            data = self.load(address)
+        except Missing as error:
+            return self._lost(name, str(error), alt, caption)
+        try:
+            data, turned = fit(data, min(PICTURE_HEIGHT, room) if room >= 480 else PICTURE_HEIGHT)
+        except Exception:  # A damaged file can make Pillow raise nearly anything.
+            return self._lost(name, "press can't read this kind of picture", alt, caption)
         shown = self._img("jpg", data, alt) + captioned(caption)
         drawing, reason = redraw(self.redraws, name)
         if reason:
@@ -198,13 +232,23 @@ class Pictures:
             return (plate(self._img("png", drawing, alt) + made("Redrawn. Next page: the original.")) + plate(shown))
         return plate(shown) if turned else shown
 
+    def missing(self, reason: str, alt: str, caption: str) -> str:
+        """A picture that press knows it can't show."""
+        self.seen += 1
+        return self._lost(f"{self.name}-{self.seen}", reason, alt, caption)
+
+    def _lost(self, name: str, reason: str, alt: str, caption: str) -> str:
+        self.notes.append(f"picture {name} left out: {reason}")
+        return made(f"Picture not available. {alt}".strip()) + captioned(caption)
+
     def table(self, rows: list[list[str]], header: bool, caption: str) -> str:
         """A table too wide for the page: pictures on their side, or one paragraph a cell."""
-        regular, bold = (self.fonts / "LamplightDay" / f"LamplightDay-{style}.ttf" for style in ("Regular", "Bold"))
-        pages = table(rows, header, regular, bold)
-        words = count(" ".join(" ".join(row) for row in rows))
+        text = " ".join(" ".join(row) for row in rows)
+        words, strange = count(text), lacking(text, self.body_font)
+        pages = None if strange else table(rows, header, self.body_font, self.body_font.with_stem("LamplightDay-Bold"))
         if pages is None:
-            self.notes.append("a table too large for a picture was set as text")
+            self.notes.append(f"a table with {strange}, which the font doesn't have, was set as text" if strange
+                              else "a table too large for a picture was set as text")
             return "".join(as_text(rows, header)) + captioned(caption)
         shown = [self._img("png", page, "Table", 0 if i else words) for i, page in enumerate(pages)]
         shown[-1] += captioned(caption)
@@ -215,7 +259,12 @@ class Pictures:
 
         The title is a heading because the firmware keeps a heading on the page of its picture.
         """
-        return f'<h4 class="made">{escape(title)}</h4>' + self._img("png", qr(address), f"QR code for {address}")
+        heading = f'<h4 class="made">{escape(title)}</h4>'
+        try:
+            return heading + self._img("png", qr(address), f"QR code for {address}")
+        except segno.DataOverflowError:
+            self.notes.append(f"an address too long for a QR code: {address}")
+            return heading + made("The address is too long for a code. It is in the report.")
 
     def _img(self, ending: str, data: bytes, alt: str, words: int = 0) -> str:
         """`words` is how many words of the page the picture carries, for the word count."""
@@ -229,8 +278,8 @@ def plate(markup: str) -> str:
     return f'<div class="plate">{markup}</div>'
 
 
-def captioned(text: str) -> str:
-    return f'<p class="caption">{escape(text)}</p>' if text else ""
+def captioned(markup: str) -> str:
+    return f'<p class="caption">{markup}</p>' if markup else ""
 
 
 def made(text: str) -> str:

@@ -3,14 +3,19 @@
 import math
 import re
 import unicodedata
+from urllib.parse import urljoin, urlsplit
 
 WORDS_A_MINUTE = 230
+# Yes and no as signs that all the reader's fonts have. Without them both would be the same empty box.
+SIGNS = str.maketrans(dict.fromkeys("✓✔☑", "√") | dict.fromkeys("✗✘✕✖☒", "×"))
 NAME_LIMIT = 60
 # Letters that Unicode does not split into a plain letter and an accent.
 PLAIN = str.maketrans({"ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE", "ß": "ss", "ł": "l",
                        "Ł": "L", "đ": "d", "Đ": "D", "ð": "d", "þ": "th", "&": " and ", "'": "", "’": "", "‘": ""})
 INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "del", "dfn", "em", "font", "i", "ins", "kbd",
           "mark", "q", "s", "samp", "small", "span", "strike", "strong", "sub", "sup", "time", "tt", "u", "var", "wbr"}
+UNSEEN = dict.fromkeys(map(ord, "\u200b\u2060\ufeff"))
+NOT_XML = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
 def tag(element) -> str:
@@ -39,6 +44,36 @@ def plain(element, skip=None) -> str:
 
 def squeeze(text: str) -> str:
     return " ".join(text.split())
+
+
+def scrub(root):
+    """The same tree without the characters that XHTML does not allow, which pages can hold as &#1; or &#xFFFF;."""
+    for node in root.iter():
+        if tag(node):
+            node.text = NOT_XML.sub("", node.text or "")
+            for name, value in node.attrib.items():
+                node.set(name, NOT_XML.sub("", value))
+        node.tail = NOT_XML.sub("", node.tail or "")
+    return root
+
+
+def same(one: str, other: str) -> bool:
+    """Whether two lines say the same, whatever their capitals, quotes and spaces."""
+    return bare(one) == bare(other) != []
+
+
+def bare(text: str) -> list[str]:
+    return re.findall(r"\w+", text.lower())
+
+
+def join(base: str, address: str | None) -> str:
+    """The complete address of a link on the page `base`, or an empty string if there is none or it is malformed."""
+    try:
+        whole = urljoin(base, (address or "").strip())
+        urlsplit(whole)
+        return whole if address else ""
+    except ValueError:
+        return ""
 
 
 def count(text: str) -> int:
@@ -76,12 +111,3 @@ def shorten(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 1].rpartition(" ")[0].rstrip(",;:.") + "…"
-
-
-def roman(number: int) -> str:
-    out = ""
-    for value, letters in ((100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"),
-                           (1, "I")):
-        out += letters * (number // value)
-        number %= value
-    return out

@@ -1,6 +1,7 @@
 """The magazine: from its lists to EPUBs and catalogs on the card, newest issue first."""
 
 import hashlib
+import re
 from collections.abc import Callable
 from datetime import date
 from html import escape
@@ -13,10 +14,10 @@ from . import catalog, epub, files, magazine, opener
 from .body import Body, words_in
 from .catalog import ISSUE_PIECES
 from .fetch import Fetcher, Missing, Stop
-from .pictures import Pictures
-from .words import file_name, length, within
+from .pictures import Pictures, lacking
+from .words import file_name, length, plain, within
 
-MAKE = 1  # Raise this when the EPUBs change, so all of them are built again.
+MAKE = 2  # Raise this when the EPUBs change, so all of them are built again.
 REPORT = "press-report.json"
 
 
@@ -29,14 +30,42 @@ class Archive:
         self.card, self.fetcher, self.redraws, self.say = card, fetcher, redraws, say
         self.fonts = card / ".fonts"
         self.face = opener.Face(display_font(self.fonts))
-        report = files.read_json(card / REPORT) or {}
+        report = files.read_json(card / REPORT)
         # By address. Articles without a collection are looked at again on every run.
-        self.articles = {entry["url"]: entry for entry in report.get("articles", []) if entry["set"]}
+        self.articles = {entry["url"]: entry for entry in (report or {}).get("articles", []) if entry["set"]}
+        self.fresh = False
         self.lists: list[dict] = []
         self.stopped = ""
+        if report is None:
+            self._recall()
+
+    def _recall(self) -> None:
+        """Without a report, the EPUBs and catalogs on the card still say which number each article has."""
+        source, pieces = self.card / magazine.NAME, {}
+        for path in files.in_order(source)[1]:
+            pieces |= {(path.stem, piece["file"]): piece for piece in (files.read_json(path) or {}).get("pieces", [])}
+        for path in files.in_order(source)[0]:
+            folder = re.fullmatch(r"(\d+|[a-z-]*[a-z])(?:-(\d+))?", path.parent.name)
+            order = re.match(r"\d+", path.name)
+            try:
+                facts, _ = epub.read(path)
+            except ValueError as error:
+                self._problem(str(path), str(error))
+                continue
+            if not (folder and order and "source" in facts):
+                continue
+            entry = {"url": facts["source"], "title": facts.get("title", ""), "set": folder[1],
+                     "number": (int(folder[2] or 1) - 1) * ISSUE_PIECES + int(order[0]), "status": "not built",
+                     "reason": "not reached yet", "file": path.relative_to(self.card).as_posix()}
+            piece = pieces.get((path.parent.name, path.name))
+            if piece:  # An empty stamp has it built again, and until then it stays on its shelf.
+                entry |= {"status": "built", "reason": "", "stamp": "", "again": False, "piece": piece, "notes": [],
+                          "left_out": [], "page_words": piece["words"], "epub_words": piece["words"]}
+            self.articles[facts["source"]] = entry
 
     def run(self, fresh: bool) -> None:
         """Build everything that is missing. `fresh` asks the site again for the lists that can grow."""
+        self.fresh = fresh
         try:
             addresses = self._addresses(fresh)
             for i, where in enumerate(magazine.collections(addresses)):
@@ -61,31 +90,40 @@ class Archive:
         return found
 
     def _collection(self, where: magazine.Collection, fresh: bool) -> None:
+        address, complete = where.url, False
         try:
-            address, pages = where.url, 0
-            while address and pages < 40:
+            while address:
                 page = self.fetcher.get(address, fresh)
-                where.pieces += magazine.listed(page)
-                address, pages = magazine.next_page(page), pages + 1
+                found = magazine.listed(page, lambda title: self._problem(page.url, f"not an article: {title}"))
+                known = {piece.url for piece in where.pieces}
+                new = [piece for piece in found if piece.url not in known]
+                where.pieces += new
+                address = magazine.next_page(page) if new else ""  # A list that repeats itself has no end.
+            complete = True
             if not where.pieces:
                 self._problem(where.url, "no articles found on the page")
         except (Missing, ValueError) as error:
-            self._problem(where.url, str(error))
-        self._number(where)
+            self._problem(address, str(error))
+        self._number(where, complete)
         for piece in where.pieces:
             entry = self.articles[piece.url]
             if entry["set"] == where.key and not self._done(entry):
                 self._build(piece, where, entry)
                 self._save()
 
-    def _number(self, where: magazine.Collection) -> None:
+    def _number(self, where: magazine.Collection, complete: bool) -> None:
         """New pieces get the next numbers. A piece keeps its number: it is part of the file's name.
 
         Notes are listed from the newest, and new ones keep coming, so they are counted from the oldest.
+        New pieces of a list that couldn't be read to its end wait, because their place isn't known.
         """
         last = max((entry["number"] for entry in self.articles.values() if entry["set"] == where.key), default=0)
         for piece in reversed(where.pieces) if where.kind == "notes" else where.pieces:
-            if piece.url not in self.articles:
+            if piece.url not in self.articles and not complete:
+                self.articles[piece.url] = {"url": piece.url, "title": piece.title, "set": "", "number": 0,
+                                            "status": "not built",
+                                            "reason": f"the list {where.label} could not be read to its end"}
+            elif piece.url not in self.articles:
                 last += 1
                 self.articles[piece.url] = {"url": piece.url, "title": piece.title, "set": where.key, "number": last,
                                             "status": "not built", "reason": "not reached yet"}
@@ -107,8 +145,8 @@ class Archive:
         before = dict(entry)
         try:
             self._make(piece, where, entry)
-        except (Missing, ValueError, lxml.etree.XMLSyntaxError) as error:
-            entry["reason"] = str(error)
+        except (Missing, ValueError, lxml.etree.XMLSyntaxError, RecursionError) as error:
+            entry |= {"reason": str(error), "gone": isinstance(error, Missing) and error.final}
             if before["status"] == "built":
                 entry.clear()
                 entry |= before | {"reason": f"kept the earlier EPUB: {error}"}
@@ -116,7 +154,8 @@ class Archive:
         self.say(f"{where.label}: {piece.title}: {entry['status']}{reason}")
 
     def _make(self, piece: magazine.Listed, where: magazine.Collection, entry: dict) -> None:
-        page = self.fetcher.get(piece.url)
+        page = self.fetcher.get(piece.url, self.fresh and entry.get("gone", False))
+        entry.pop("gone", None)
         found = magazine.article(page, piece)
         failed = []
 
@@ -128,10 +167,14 @@ class Archive:
                 raise
 
         pictures = Pictures(load, magazine.slug(piece.url), self.fonts, self.redraws)
-        body = Body(found.text, page.url, pictures)
-        words = words_in(lxml.etree.fromstring(epub.XHTML.format(title="", body=body.markup).encode()))
-        notes = pictures.notes + ([] if found.published else ["no date found"])
-        entry |= {"page_words": found.words, "epub_words": words, "left_out": found.left_out, "notes": notes}
+        body = Body(found.text, page.url, pictures, found.record)
+        document = lxml.etree.fromstring(epub.XHTML.format(title="", body=body.markup).encode())
+        words, strange = words_in(document), lacking(plain(document), pictures.body_font)
+        notes = found.record.notes + pictures.notes
+        if strange:
+            notes.append(f"the reader's font doesn't have {strange}")
+        entry |= {"page_words": found.words, "epub_words": words, "pictures": pictures.seen,
+                  "left_out": found.record.left_out, "notes": notes}
         if not within(words, found.words):
             raise ValueError(f"the page has {found.words} words and the EPUB {words}, more than 2% apart")
         if not found.authors:
@@ -216,8 +259,8 @@ class Archive:
 
 def first_letters(markup: str) -> str:
     """What the drop cap may need: the start of the first paragraph."""
-    text = markup.partition('class="first">')[2]
-    return "".join(lxml.etree.fromstring(f"<p>{text.partition('</p>')[0]}</p>").itertext())[:4] if text else ""
+    first = lxml.etree.fromstring(f"<body>{markup}</body>").find("p[@class='first']")
+    return "" if first is None else "".join(first.itertext())[:4]
 
 
 def sources(found: list[tuple[str, str]]) -> str:
@@ -238,9 +281,8 @@ def end(found: magazine.Article, byline: str, label: str, address: str) -> str:
     lines = ["<h2>About the author</h2>", f'<p class="open">{escape(found.bio, quote=False)}</p>'] if found.bio else []
     lines += ["<h2>This article</h2>", f'<p class="open">{escape(found.title, quote=False)}</p>',
               f'<p class="source">By {escape(byline, quote=False)}</p>']
-    if found.published:
-        day = date.fromisoformat(found.published)
-        lines.append(f'<p class="source">Published {day.day} {day:%B %Y}</p>')
-    lines += [f'<p class="source">{magazine.NAME}, {label}</p>', f'<p class="source">{escape(address)}</p>',
+    day = date.fromisoformat(found.published)
+    lines += [f'<p class="source">Published {day.day} {day:%B %Y}</p>',
+              f'<p class="source">{magazine.NAME}, {label}</p>', f'<p class="source">{escape(address)}</p>',
               '<p class="source">A personal reading copy. Please don’t share it.</p>']
     return "\n".join(lines)

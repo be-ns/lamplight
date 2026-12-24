@@ -8,9 +8,10 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit
+from urllib.parse import quote, unquote, urldefrag, urlsplit
 
 from . import files
+from .words import join
 
 AGENT = "lamplight-press (personal reading copy)"
 PAUSE = 2.0
@@ -37,21 +38,26 @@ class Page:
     type: str
 
 
+def clean(url: str) -> str:
+    """An address as it can be asked for: no fragment, and spaces and accents written as %20 and the like."""
+    return quote(urldefrag(url)[0], safe="%/:=&?~+!$,;'@()*[]")
+
+
 class Robots:
     """robots.txt as RFC 9309 reads it: our own group or *, the longest rule wins, * and $ work."""
 
     def __init__(self, text: str, product: str = "lamplight-press"):
-        groups, names, rules, delay = [], [], [], 0.0
+        groups, names, rules, delay = [], [], [], None
         for line in text.splitlines():
             field, colon, value = line.partition("#")[0].partition(":")
             field, value = field.strip().lower(), value.strip()
             if not colon:
                 continue
             if field == "user-agent":
-                if rules or delay:
+                if rules or delay is not None:
                     groups.append((names, rules, delay))
-                    names, rules, delay = [], [], 0.0
-                names = names + [value.lower()]
+                    names, rules, delay = [], [], None
+                names = names + [value.lower().partition("/")[0]]
             elif field in ("allow", "disallow"):
                 rules = rules + [(field == "allow", value)]
             elif field == "crawl-delay" and re.fullmatch(r"\d+(\.\d+)?", value):
@@ -59,7 +65,7 @@ class Robots:
         groups.append((names, rules, delay))
         ours = [g for g in groups if product in g[0]] or [g for g in groups if "*" in g[0]]
         self.rules = [rule for g in ours for rule in g[1] if rule[1]]
-        self.delay = max([g[2] for g in ours], default=0.0)
+        self.delay = max([g[2] or 0.0 for g in ours], default=0.0)
 
     def allows(self, url: str) -> bool:
         parts = urlsplit(url)
@@ -87,6 +93,7 @@ class Fetcher:
         self.cache, self.pause = cache, pause
         self.site = urlsplit(site).netloc.removeprefix("www.")
         self.robots: dict[str, Robots] = {}
+        self.skipped: dict[str, str] = {}  # Other hosts whose robots.txt can't be read, for this run.
         self.refused_file = cache / "refused.json"
         self.refused = files.read_json(self.refused_file) or {}
         self.last = None
@@ -94,35 +101,57 @@ class Fetcher:
         self.opener = urllib.request.build_opener(_NoRedirect)
 
     def read_robots(self, url: str) -> Robots:
-        """robots.txt is read once per run and site, before anything else there, and never from the cache."""
+        """robots.txt is read once per run and site, before anything else there, and never from the cache.
+
+        Without an answer there is no way to know what is allowed. On the site itself that ends the run.
+        Another host is left alone until the next run.
+        """
         parts = urlsplit(url)
         site = f"{parts.scheme}://{parts.netloc}"
+        if site in self.skipped:
+            raise Missing(self.skipped[site])
         if site not in self.robots:
-            address = site + "/robots.txt"
-            for _ in range(5):
-                status, headers, body = self._ask(address)
-                if not 300 <= status < 400:
-                    break
-                address = urljoin(address, headers.get("Location", ""))
+            address, status, body = site + "/robots.txt", 0, b""
+            try:
+                for _ in range(5):
+                    status, headers, body = self._ask(address)
+                    address = clean(join(address, headers.get("Location")))
+                    if not 300 <= status < 400 or not address:
+                        break
+            except Missing as error:
+                self.skipped[site] = str(error)
+                raise
             if status >= 500:
-                raise Stop(f"{address} answered {status}, so there is no way to know what is allowed.")
-            self.robots[site] = Robots(body.decode("utf-8", "replace") if status == 200 else "")
+                reason = f"{site}/robots.txt answered {status}, so there is no way to know what is allowed"
+                if self._ours(parts.netloc):
+                    raise Stop(f"{reason}.")
+                self.skipped[site] = reason
+                raise Missing(reason)
+            self.robots[site] = Robots(body.decode("utf-8-sig", "replace") if status == 200 else "")
         return self.robots[site]
+
+    def _ours(self, host: str) -> bool:
+        return host.removeprefix("www.") == self.site
 
     def get(self, url: str, fresh: bool = False) -> Page:
         """The page, from the cache if it is there. `fresh` asks the site again, for lists that grow."""
-        url = quote(urldefrag(url)[0], safe="%/:=&?~+!$,;'@()*[]")
+        url = clean(url)
         saved = None if fresh else self._load(url)
         if saved is None:
-            saved = self._fetch(url)
+            saved = self._fetch(url, fresh)
         page, status = saved
         if status in GONE:
             raise Missing(f"HTTP {status}", final=True)
         return page
 
-    def _fetch(self, url: str) -> tuple[Page, int]:
+    def _fetch(self, url: str, fresh: bool) -> tuple[Page, int]:
+        """Ask for a page. What a redirect leads to is saved under both addresses."""
         address = url
         for _ in range(5):
+            saved = None if fresh or address == url else self._load(address)
+            if saved is not None:
+                self._save(url, *saved)
+                return saved
             if urlsplit(address).scheme not in ("http", "https"):
                 raise Missing(f"not a web address: {address[:80]}")
             if not self.read_robots(address).allows(address):
@@ -131,19 +160,20 @@ class Fetcher:
             if status in GONE:
                 body = b""
             elif 300 <= status < 400 and headers.get("Location"):
-                address = urljoin(address, headers["Location"])
+                address = clean(join(address, headers["Location"]))
                 continue
             elif status != 200:
                 raise Missing(f"HTTP {status}")
             page = Page(address, body, headers.get("Content-Type", ""))
-            self._save(url, page, status)
+            for name in {url, address}:
+                self._save(name, page, status)
             return page, status
         raise Missing("too many redirects")
 
     def _ask(self, url: str):
         """One request, after the pause. Raises Stop when the answer means we should leave."""
         host = urlsplit(url).netloc
-        ours = host.removeprefix("www.") == self.site
+        ours = self._ours(host)
         if not ours and host in self.refused:
             raise Missing(f"{host} refused earlier: {self.refused[host]}")
         delay = max([self.pause] + [r.delay for site, r in self.robots.items() if url.startswith(site + "/")])
@@ -159,7 +189,7 @@ class Fetcher:
             with answer:
                 status, headers = answer.status, answer.headers
                 body = answer.read() if status == 200 else b""
-        except (OSError, http.client.HTTPException) as error:
+        except (OSError, http.client.HTTPException, UnicodeError) as error:
             reason = str(getattr(error, "reason", None) or error) or type(error).__name__
             if "Tunnel connection failed: 4" in reason:  # A proxy on the way refuses the host.
                 self._refuse(host, reason)

@@ -26,6 +26,7 @@ p.byline { text-align: center; text-indent: 0; }
 p.facts { font-size: 0.8em; text-align: center; text-indent: 0; margin: 0 0 0.3em 0; }
 p.caption { font-style: italic; text-align: center; text-indent: 0; }
 p.source { text-indent: 0; margin: 0.5em 0 0 0; }
+ol.counted { list-style-type: none; }
 div.plate { page-break-before: always; page-break-after: always; }
 img { width: 100%; }
 """

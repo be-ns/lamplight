@@ -201,25 +201,29 @@ class Server:
 
 
 def fonts(card: Path) -> None:
-    """Fonts of plain boxes in the places where press looks for the real ones."""
-    letters = [chr(c) for c in range(32, 127)] + list("éø£“”‘’·–…")
+    """Fonts of plain boxes, each letter another height, in the places where press looks for the real ones."""
+    letters = [chr(c) for c in range(32, 127)] + list("éø£“”‘’·–…²√×•→")
     names = [".notdef"] + [f"u{ord(c):04X}" for c in letters]
-    pen = TTGlyphPen(None)
-    for point, draw in (((80, 0), pen.moveTo), ((80, 640), pen.lineTo), ((420, 640), pen.lineTo), ((420, 0), pen.lineTo)):
-        draw(point)
-    pen.closePath()
-    box = pen.glyph()
+
+    def box(height: int):
+        pen = TTGlyphPen(None)
+        pen.moveTo((80, 0))
+        for point in ((80, height), (420, height), (420, 0)):
+            pen.lineTo(point)
+        pen.closePath()
+        return pen.glyph()
+
     build = FontBuilder(1000, isTTF=True)
     build.setupGlyphOrder(names)
     build.setupCharacterMap({ord(c): f"u{ord(c):04X}" for c in letters})
-    build.setupGlyf({name: box for name in names})
+    build.setupGlyf({name: box(640 - i) for i, name in enumerate(names)})
     build.setupHorizontalMetrics({name: (500, 80) for name in names})
     build.setupHorizontalHeader(ascent=1016, descent=-345)
     build.setupNameTable({"familyName": "Boxes", "styleName": "Regular"})
     build.setupOS2()
     build.setupPost()
     for name in ("LamplightDisplay/LamplightDisplay-Regular", "LamplightDay/LamplightDay-Regular",
-                 "LamplightDay/LamplightDay-Bold"):
+                 "LamplightDay/LamplightDay-Bold", "LamplightNight/LamplightNight-Regular"):
         path = card / ".fonts" / f"{name}.ttf"
         path.parent.mkdir(parents=True, exist_ok=True)
         build.save(path)
@@ -229,21 +233,27 @@ class Reader:
     """The parts of the reader's web server that press uses, with the answers of CrossPointWebServer.cpp."""
 
     def __init__(self, root: Path):
-        self.root, self.uploads, self.full = root, [], False
+        self.root, self.uploads, self.downloads, self.full = root, [], [], False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def answer(self, status: int, text: str) -> None:
+            def answer(self, status: int, body: str | bytes) -> None:
+                data = body if isinstance(body, bytes) else body.encode()
                 self.send_response(status)
-                self.send_header("Content-Length", str(len(text.encode())))
+                self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
-                self.wfile.write(text.encode())
+                self.wfile.write(data)
 
             def query(self) -> dict:
                 return {name: values[0] for name, values in parse_qs(urlsplit(self.path).query).items()}
 
             def do_GET(self):
                 folder = outer.root / self.query()["path"].strip("/")
+                if self.path.startswith("/download?"):
+                    outer.downloads.append(self.query()["path"])
+                    if not folder.is_file():
+                        return self.answer(404, "Item not found")
+                    return self.answer(200, folder.read_bytes())
                 items = [{"name": p.name, "size": 0 if p.is_dir() else p.stat().st_size, "isDirectory": p.is_dir(),
                           "isEpub": p.suffix == ".epub"} for p in folder.glob("*") if not p.name.startswith(".")]
                 self.answer(200, json.dumps(items))

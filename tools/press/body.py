@@ -1,26 +1,37 @@
 """An article's text, rebuilt as the small set of XHTML that the firmware lays out well."""
 
 import re
+from copy import deepcopy
 from html import escape
-from urllib.parse import parse_qs, urldefrag, urljoin, urlsplit
+from urllib.parse import parse_qs, urldefrag, urlsplit
 
-from .pictures import Pictures
-from .words import count, plain, squeeze, tag
+import lxml.etree
 
-INLINE = {"em": "em", "i": "em", "cite": "em", "dfn": "em", "strong": "strong", "b": "strong", "sup": "sup",
-          "sub": "sub", "code": "code", "kbd": "code", "del": "s", "s": "s", "strike": "s"}
+from .pictures import Pictures, captioned
+from .record import Record
+from .words import INLINE, SIGNS, UNSEEN, count, join, plain, squeeze, tag
+
+MARKS = {"em": "em", "i": "em", "cite": "em", "dfn": "em", "strong": "strong", "b": "strong", "sup": "sup",
+         "sub": "sub", "code": "code", "kbd": "code", "del": "s", "s": "s", "strike": "s"}
 HEADINGS = {"h1": "h2", "h2": "h2", "h3": "h3", "h4": "h3", "h5": "h3", "h6": "h3", "summary": "h3"}
 PARTS = {"p", "div", "section", "article", "header", "footer", "main", "aside", "figcaption", "dl", "dt", "dd",
          "details", "address", "center", "fieldset", "tbody", "tr", "td", "th", "thead", "tfoot", "caption"}
 PLAYERS = {"iframe", "video", "audio", "embed", "object"}
+DRAWINGS = {"svg", "canvas"}
+HOLDERS = ("p", "li", "td", "th", "h2", "h3", "h4", "pre")  # What a note's id can be put on.
 CAPTIONS = {"caption", "credit", "credits"}
-UNSEEN = dict.fromkeys(map(ord, "\u200b\u2060\ufeff"))
+ANCHOR = re.compile("<anchor [^>]*>")
 COLUMNS = 3
+RAISED = str.maketrans("0123456789n", "⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ")
+LOWERED = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 
 
 def tokens(element) -> set[str]:
-    """The words an element's class and id are made of: 'post-share' gives post and share."""
-    return set(re.split(r"[^a-z0-9]+", f"{element.get('class', '')} {element.get('id', '')}".lower())) - {""}
+    """The words an element's class is made of: 'post-share' gives post and share.
+
+    Ids are not looked at: a site can make them from the author's headings.
+    """
+    return set(re.split(r"[^a-z0-9]+", element.get("class", "").lower())) - {""}
 
 
 def is_caption(element) -> bool:
@@ -29,41 +40,65 @@ def is_caption(element) -> bool:
 
 
 class Body:
-    """Walks the page once. `markup` is the text, `sources` the links that were in it."""
+    """Walks the page once. `markup` is the text, `sources` the links in it, `record` what was left out or changed.
 
-    def __init__(self, root, address: str, pictures: Pictures, drop_cap: bool = True):
-        self.address, self.pictures = address, pictures
+    Where a note may be, the walk leaves an <anchor/>. At the end its id goes to the block around or after it.
+    """
+
+    def __init__(self, root, address: str, pictures: Pictures, record: Record, drop_cap: bool = True):
+        self.address, self.pictures, self.record = address, pictures, record
         self.out: list[str] = []
         self.line: list[str] = []
-        self.open: list[str] = []  # Inline tags that are open now.
-        self.wrap = "p"
+        self.open: list[str] = []  # Inline tags that are open now, with their attributes.
+        self.wrap = "p"  # What the open line will be. "line" is a caption or a cell, which has no blocks.
         self.style = "first" if drop_cap else "open"
-        self.name = ""  # The id the next block gets.
         self.sources: list[tuple[str, str]] = []
         self.captions: dict = {}
         self.targets = self._footnotes(root)
         self._inside(root)
         self._flush()
-
-    @property
-    def markup(self) -> str:
-        return "\n".join(self.out)
+        self.markup = self._settle("\n".join(self.out))
 
     def _footnotes(self, root) -> dict[str, str]:
         """Ids that a short link further up points to, such as a note's number, with their new names."""
-        order = {element: i for i, element in enumerate(root.iter())}
-        ids = {element.get("id"): place for element, place in order.items() if element.get("id")}
-        targets = {}
-        for link in root.iter("a"):
-            name = self._fragment(link)
-            if name in ids and order[link] < ids[name] and 0 < len(plain(link)) <= 5:
-                targets.setdefault(name, f"n{len(targets) + 1}")
+        places, links, targets = {}, {}, {}
+        for place, element in enumerate(root.iter()):
+            for name in names(element):
+                places.setdefault(name, place)
+            if tag(element) == "a" and 0 < len(plain(element)) <= 5:
+                links.setdefault(self._fragment(element), place)
+        for name, place in links.items():
+            if name in places and place < places[name]:
+                targets[name] = f"n{len(targets) + 1}"
         return targets
 
     def _fragment(self, link) -> str:
         """The id on this same page that a link points to, or an empty string."""
-        page, name = urldefrag(urljoin(self.address, link.get("href", "").strip()))
+        page, name = urldefrag(join(self.address, link.get("href")))
         return name if page == urldefrag(self.address)[0] else ""
+
+    def _settle(self, markup: str) -> str:
+        """Put every anchor's id on a block, and make links whose target was not written plain text."""
+        if not self.targets or not markup:
+            return markup
+        root = lxml.etree.fromstring(f"<body>{markup}</body>")
+        placed = {}
+        for anchor in root.iter("anchor"):
+            block = next(anchor.iterancestors(*HOLDERS), None)
+            if block is None:
+                block = next(iter(anchor.xpath("following::*[not(self::anchor)][1]")), None)
+            if block is not None and anchor.get("id") not in placed:
+                if "id" not in block.attrib:
+                    block.set("id", anchor.get("id"))
+                placed[anchor.get("id")] = block.get("id")
+        for link in root.iter("a"):
+            target = placed.get(link.get("href")[1:])
+            if target:
+                link.set("href", f"#{target}")
+            else:
+                link.tag = "anchor"
+        lxml.etree.strip_tags(root, "anchor")
+        return lxml.etree.tostring(root, encoding="unicode")[len("<body>"):-len("</body>")]
 
     def _inside(self, node) -> None:
         self._text(node.text)
@@ -75,12 +110,11 @@ class Body:
         name = tag(node)
         if not name:
             return
-        if node.get("id") in self.targets:
-            self.name = self.name or self.targets[node.get("id")]
+        self._anchor(node)
         if name == "a":
             self._link(node)
-        elif name in INLINE:
-            self._inline(node, INLINE[name])
+        elif name in MARKS:
+            self._inline(node, MARKS[name])
         elif name == "br":
             self._break()
         elif name == "q":
@@ -91,6 +125,14 @@ class Body:
             self._picture(node)
         elif name in PLAYERS:
             self._player(node)
+        elif name in DRAWINGS:
+            self._add(self.pictures.missing("press can't read a drawing that is part of the page", node.get("alt", ""),
+                                            self.captions.pop(node, "")))
+        elif self.wrap == "line":
+            space = "" if name in INLINE else " "
+            self.line.append(space)
+            self._inside(node)
+            self.line.append(space)
         elif name == "hr":
             self._flush()
             self.out.append("<hr/>")
@@ -120,49 +162,77 @@ class Body:
             else:
                 self._break()
         else:
+            if name == "math":
+                self.record.note("a formula is set as plain text")
             self._inside(node)
+
+    def _anchor(self, node) -> None:
+        self.line += [f'<anchor id="{self.targets[name]}"/>' for name in names(node) if name in self.targets]
 
     def _text(self, text: str | None) -> None:
         if text:
-            self.line.append(escape(re.sub(r"\s+", " ", text.translate(UNSEEN)), quote=False))
+            self.line.append(escape(re.sub(r"\s+", " ", self._signs(text)), quote=False))
+
+    def _signs(self, text: str) -> str:
+        """The text with signs the reader can show, and a note for each that was replaced."""
+        for sign in sorted({*text} & {*map(chr, SIGNS)}):
+            self.record.note(f"{sign} is set as {sign.translate(SIGNS)}, because the reader's fonts don't have it")
+        return text.translate(UNSEEN).translate(SIGNS)
 
     def _break(self) -> None:
-        if self._content():
+        if self.wrap == "line":
+            self.line.append(" ")
+        elif self._content():
             self.line.append("<br/>")
 
     def _content(self) -> str:
-        """The open line without loose spaces, empty tags, or line breaks at its ends."""
-        text = "".join(self.line) + "".join(f"</{name}>" for name in reversed(self.open))
-        last = None
+        """The open line without anchors, loose spaces, empty tags, or line breaks at its ends."""
+        text = "".join(self.line) + "".join(f"</{name.split()[0]}>" for name in reversed(self.open))
+        text, last = ANCHOR.sub("", text), None
         while text != last:
             last = text
-            text = re.sub(r"<(\w+)>(\s*)</\1>", r"\2", text)
+            text = re.sub(r"<(\w+)( [^<>]*)?>(\s*)</\1>", r"\3", text)
             text = re.sub(r"\s*<br/>(\s*<br/>)*\s*", "<br/>", text)
-            text = re.sub(r"^((<\w+>)*)(\s|<br/>)+", r"\1", text)
+            text = re.sub(r"^((<\w+[^<>/]*>)*)(\s|<br/>)+", r"\1", text)
             text = re.sub(r"(\s|<br/>)+((</\w+>)*)$", r"\2", text)
         return text
 
     def _flush(self) -> None:
-        """End the block that is open, if it holds anything."""
-        text = self._content()
+        """End the block that is open, if it holds anything. Anchors without a block wait for the next one."""
+        text, anchors = self._content(), "".join(ANCHOR.findall("".join(self.line)))
         self.line = [f"<{name}>" for name in self.open]
         if not text:
-            return
-        name = f' id="{self.name}"' if self.name else ""
-        if self.wrap == "li":
-            self.out.append(text)
-            return
-        self.name = ""
-        if self.wrap == "p":
+            self.out += [anchors] if anchors else []
+        elif self.wrap == "li":
+            self.out.append(anchors + text)
+        elif self.wrap == "p":
             style = f' class="{self.style}"' if self.style else ""
-            if self.style == "first" and len(re.sub("<[^>]*>", "", text)) < 120:
+            if self.style == "first" and len(bare(text)) < 120:
                 style = ' class="open"'  # Too short to stand beside a letter of three lines.
             self.style = ""
-            self.out.append(f"<p{name}{style}>{text}</p>")
+            self.out.append(f"<p{style}>{anchors}{text}</p>")
         elif self.wrap == "caption":
-            self.out.append(f'<p{name} class="caption">{text}</p>')
+            self.out.append(captioned(anchors + text))
         else:
-            self.out.append(f"<{self.wrap}{name}>{text}</{self.wrap}>")
+            self.out.append(f"<{self.wrap}>{anchors}{text}</{self.wrap}>")
+
+    def _apart(self, node, *above) -> str:
+        """A caption or a table cell as one line of markup. Pictures in it go to the page before it.
+
+        Ids on the elements `above` it are put on it too.
+        """
+        before = self.line, self.open, self.wrap
+        self.line, self.open, self.wrap = [], [], "line"
+        for part in (*above, node):
+            self._anchor(part)
+        self._inside(node)
+        text = "".join(ANCHOR.findall("".join(self.line))) + re.sub(r"\s+", " ", self._content())
+        self.line, self.open, self.wrap = before
+        return text
+
+    def _wrote(self, start: int) -> bool:
+        """Whether anything but anchors was written since `start`."""
+        return ANCHOR.sub("", "".join(self.out[start:])) != ""
 
     def _block(self, node, wrap: str) -> None:
         self._flush()
@@ -172,14 +242,15 @@ class Body:
         self.wrap = before
 
     def _inline(self, node, name: str) -> None:
-        if name in self.open:
+        """An inline tag. One inside another of its kind adds nothing."""
+        if name.split()[0] in [other.split()[0] for other in self.open]:
             self._inside(node)
             return
         self.open.append(name)
         self.line.append(f"<{name}>")
         self._inside(node)
         self.open.pop()
-        self.line.append(f"</{name}>")
+        self.line.append(f"</{name.split()[0]}>")
 
     def _group(self, node, name: str) -> None:
         """A quote: its tags are only written if something is in it."""
@@ -188,76 +259,94 @@ class Body:
         self._inside(node)
         self._flush()
         self.wrap, self.style = wrap, style
-        if len(self.out) > start:
+        if self._wrote(start):
             self.out.insert(start, f"<{name}>")
             self.out.append(f"</{name}>")
             self.style = "" if style == "first" else style
 
     def _list(self, node, name: str) -> None:
+        """A list. The firmware counts from 1, so other numbers are written into the items."""
         self._flush()
-        start, wrap = len(self.out), self.wrap
-        for item in node:
-            if tag(item) in ("ul", "ol"):
-                self._list(item, tag(item))
-                continue
-            if not tag(item):
-                continue
+        start, wrap, items = len(self.out), self.wrap, list(node.iterchildren("li"))
+        step = -1 if "reversed" in node.attrib else 1
+        first = int(node.get("start")) if whole(node.get("start")) else 1 if step == 1 else len(items)
+        counted = name == "ol" and (first != 1 or step == -1 or any(whole(item.get("value")) for item in items))
+        number = first - step
+
+        def item(fill, label: str = "") -> None:
             place = len(self.out)
             self.wrap = "li"
-            self._walk(item)
+            fill()
             self._flush()
             self.wrap = wrap
-            if len(self.out) > place:
-                named = f' id="{self.name}"' if self.name else ""
-                self.name = ""
-                self.out.insert(place, f"<li{named}>")
+            if self._wrote(place):
+                label = f'<span class="made">{label}. </span>' if label else ""
+                self.out[place] = label + self.out[place]
+                self.out.insert(place, "<li>")
                 self.out.append("</li>")
-        if len(self.out) > start:
-            self.out.insert(start, f"<{name}>")
+
+        item(lambda: self._text(node.text))
+        for child in node:
+            if tag(child) in ("ul", "ol"):
+                self._list(child, tag(child))
+            elif tag(child):
+                number = int(child.get("value")) if whole(child.get("value")) else number + step
+                item(lambda child=child: self._walk(child), str(number) if counted else "")
+            item(lambda child=child: self._text(child.tail))
+        if self._wrote(start):
+            self.out.insert(start, f'<{name} class="counted">' if counted else f"<{name}>")
             self.out.append(f"</{name}>")
             self.style = "open" if self.style == "first" else self.style
 
     def _link(self, node) -> None:
         """Links to notes stay links. Others become plain text and are listed under Sources."""
         name, words, picture = self._fragment(node), plain(node), node.xpath(".//img")
-        if name:
-            if name in self.targets and 0 < len(words) <= 5 and not picture:
-                self.line.append(f'<a href="#{self.targets[name]}">')
-                self._inside(node)
-                self.line.append("</a>")
-            elif re.search(r"\w", words) or picture:
-                self._inside(node)  # An arrow back to the text is left out: the reader has a way back.
-            return
-        self.source(node)
-        self._inside(node)
+        if name in self.targets and 0 < len(words) <= 5 and not picture:
+            self._inline(node, f'a href="#{self.targets[name]}"')
+        elif name and words and not re.search(r"\w", words) and not picture:
+            self.record.drop("an arrow back to the text", words)
+        else:
+            self.source(node)
+            self._inside(node)
 
     def source(self, node) -> None:
-        address, words = urljoin(self.address, node.get("href", "").strip()), plain(node)
-        web = node.get("href") and urlsplit(address).scheme in ("http", "https")
+        """Keep a link's address for the list of sources, unless it points to this same page."""
+        address, words = join(self.address, node.get("href")), plain(node)
+        if self._fragment(node):
+            return
+        web = urlsplit(address).scheme in ("http", "https")
+        if words and node.get("href") and not web:
+            self.record.note(f"a link that is not to a web page is only text: {node.get('href')}")
         if words and web and address not in [known for _, known in self.sources]:
             self.sources.append((words, address))
 
     def _picture(self, node) -> None:
-        source = best_source(node)
+        source = join(self.address, best_source(node))
         if tokens(node) & {"emoji", "smiley"}:
             self._text(node.get("alt"))
         elif not source:
-            self.pictures.notes.append("a picture without an address was left out")
-        elif node.get("width") != "1":  # That would be a counter, not a picture.
-            self._add(self.pictures.picture(urljoin(self.address, source), squeeze(node.get("alt", "")),
-                                            self.captions.pop(node, "")))
+            self.record.drop("a picture without an address", squeeze(node.get("alt", "")), 1)
+        elif node.get("width") == "1":
+            self.record.drop("a picture one pixel wide, which only counts visits", others=1)
+        else:
+            self._add(self.pictures.picture(source, squeeze(node.get("alt", "")), self.captions.pop(node, "")))
 
     def _add(self, markup: str) -> None:
-        self._flush()
+        """Something between blocks. A caption or a cell goes on after it."""
+        if self.wrap != "line":
+            self._flush()
         self.out.append(markup)
 
     def _player(self, node) -> None:
-        source = (node.get("src") or node.get("data-src") or node.get("data") or
-                  "".join(node.xpath("(.//source/@src)[1]")))
-        address = urljoin(self.address, source)
-        if source and urlsplit(address).scheme in ("http", "https"):
-            title = squeeze(node.get("title", "")) or urlsplit(address).netloc
-            self._add(self.pictures.code(title, watch(address)))
+        sources = [node.get(name) for name in ("src", "data-src", "data-lazy-src", "data")]
+        sources += node.xpath(".//source/@src | .//source/@data-src")
+        found = [address for address in (join(self.address, source) for source in sources)
+                 if urlsplit(address).scheme in ("http", "https")]
+        if found:
+            title = squeeze(node.get("title", "")) or urlsplit(found[0]).netloc
+            self._add(self.pictures.code(title, watch(found[0])))
+        else:
+            self.record.drop("a player without an address", squeeze(node.get("title", "")), 1)
 
     def _figure(self, node) -> None:
         """Pictures or tables with their caption, which goes with the last of them."""
@@ -269,81 +358,123 @@ class Body:
             return above is node
 
         notes = [part for part in node.iterdescendants() if tag(part) and is_caption(part) and own(part)]
-        shown = [part for part in node.iter("img", "table") if own(part)]
-        text = " ".join(filter(None, map(plain, notes)))
+        shown = [part for part in node.iter("img", "table", *DRAWINGS) if own(part)]
+        text = " ".join(filter(None, map(self._apart, notes)))
         for note in notes:
-            for link in note.iter("a"):
-                self.source(link)
             note.text, note[:] = None, []
+            note.attrib.pop("id", None)  # Its anchor is in the caption by now.
         if shown and text:
             self.captions[shown[-1]] = text
         self._inside(node)
         self._flush()
         if text and (not shown or self.captions.pop(shown[-1], "")):
-            self._add(f'<p class="caption">{escape(text)}</p>')
+            self._add(captioned(text))
 
     def _pre(self, node) -> None:
-        lines = "".join(node.itertext()).strip("\n").split("\n")
+        text = spelled(node)
+        for line in text.iter("br"):
+            line.tail = "\n" + (line.tail or "")
+        for part in node.iterdescendants():
+            self._anchor(part)
+        lines = self._signs("".join(text.itertext())).strip("\n").split("\n")
         self._add("<pre>" + "<br/>".join(escape(line, quote=False) for line in lines) + "</pre>")
 
     def _table(self, node) -> None:
         """Up to three columns stay a table. Wider ones become pictures."""
         self._flush()
-        if node.xpath(".//img | .//iframe | .//video | .//table | .//ul | .//ol"):
+        if next(node.iterdescendants("img", "table", "ul", "ol", "pre", *PLAYERS, *DRAWINGS), None) is not None:
             self._inside(node)  # A table used for layout.
             return
         for link in node.iter("a"):
             self.source(link)
         rows, header = grid(node)
         caption = self.captions.pop(node, "")
-        title = " ".join(plain(part) for part in node.iter("caption"))
-        if title:
-            self.out.append(f'<p class="caption">{escape(title)}</p>')
+        self.out += filter(None, [captioned(" ".join(map(self._apart, node.iter("caption"))))])
         if rows and len(rows[0]) > COLUMNS:
-            self.out.append(self.pictures.table(rows, header, caption))
+            for part in node.iterdescendants():
+                self._anchor(part)
+            self._signs(plain(node))
+            self._add(self.pictures.table(rows, header, caption))
             return
+        rows, _ = grid(node, self._cell)
         lines = []
         for i, row in enumerate(rows):
             cell = "th" if header and i == 0 else "td"
-            lines.append("<tr>" + "".join(f"<{cell}>{escape(text, quote=False)}</{cell}>" for text in row) + "</tr>")
+            lines.append("<tr>" + "".join(f"<{cell}>{text}</{cell}>" for text in row) + "</tr>")
         self.out += ["<table>", *lines, "</table>"] if lines else []
-        self.out += [f'<p class="caption">{escape(caption)}</p>'] if caption else []
+        self.out += filter(None, [captioned(caption)])
+
+    def _cell(self, cell) -> str:
+        """A cell's markup. An id on its row counts as an id on the row's first cell."""
+        first = next(cell.getparent().iterchildren("td", "th"))
+        return self._apart(cell, *([cell.getparent()] if cell is first else []))
 
 
-def grid(node) -> tuple[list[list[str]], bool]:
-    """A table's text as equal rows, with merged cells filled up, and whether the first row is a header."""
-    rows, below, header = [], {}, False
-    for line in node.iter("tr"):
-        row, cells = [], [cell for cell in line if tag(cell) in ("td", "th")]
-        for cell in cells:
-            while below.get(len(row), 0) > 0:
-                below[len(row)] -= 1
-                row.append("")
+def names(element) -> list[str]:
+    """The names a link can use for this element: its id, and for old pages <a name>."""
+    found = [element.get("id"), element.get("name") if tag(element) == "a" else None]
+    return list(dict.fromkeys(filter(None, found)))
+
+
+def bare(markup: str) -> str:
+    return re.sub("<[^>]*>", "", markup)
+
+
+def spelled(node):
+    """A copy with raised and lowered text spelled out, for places without <sup>: 10⁹, CO₂, 19th, 14,000^a."""
+    whole = deepcopy(node)
+    for part in list(whole.iter("sup", "sub")):
+        text, signs, mark = (plain(part), RAISED, "^") if tag(part) == "sup" else (plain(part), LOWERED, "_")
+        joined = text.translate(signs) if all(ord(c) in signs for c in text) else mark + text
+        after = " " if part.text_content()[-1:].isspace() else ""
+        part[:], part.text = [], (text if text in ("st", "nd", "rd", "th") else joined) + after
+    return whole
+
+
+def spell(cell) -> str:
+    """A cell's text for a picture, which has no soft hyphens."""
+    return plain(spelled(cell)).translate(UNSEEN).translate(SIGNS).replace("\xad", "")
+
+
+def grid(node, read=spell) -> tuple[list[list[str]], bool]:
+    """A table's cells as equal rows, with merged cells filled up, and whether the first row is a header."""
+    lines = list(node.iter("tr"))
+    taken: dict[tuple[int, int], str] = {}
+    for y, line in enumerate(lines):
+        x = 0
+        rest = sum(other.getparent() is line.getparent() for other in lines[y:])  # A cell ends with its section.
+        for cell in line.iterchildren("td", "th"):
+            while (y, x) in taken:
+                x += 1
             across, down = (span(cell.get(name)) for name in ("colspan", "rowspan"))
-            for i in range(across):
-                below[len(row)] = down - 1
-                row.append(plain(cell) if i == 0 else "")
-        while below.get(len(row), 0) > 0:
-            below[len(row)] -= 1
-            row.append("")
-        if any(row):
-            header = header or (not rows and all(tag(cell) == "th" for cell in cells))
-            header = header or (not rows and tag(line.getparent()) == "thead")
-            rows.append(row)
-    width = max(map(len, rows), default=0)
-    return [row + [""] * (width - len(row)) for row in rows], header and len(rows) > 1
+            text = read(cell)
+            for below in range(min(down, rest)):
+                for beside in range(across):
+                    taken.setdefault((y + below, x + beside), "" if below or beside else text)
+            x += across
+    width = max((x for _, x in taken), default=-1) + 1
+    rows = [(line, [taken.get((y, x), "") for x in range(width)]) for y, line in enumerate(lines)]
+    rows = [(line, row) for line, row in rows if any(row)]
+    first = rows[0][0] if len(rows) > 1 else None
+    header = first is not None and (tag(first.getparent()) == "thead" or not first.xpath("td"))
+    return [row for _, row in rows], header
 
 
 def span(value: str | None) -> int:
-    return min(20, max(1, int(value))) if value and value.isdigit() else 1
+    return min(20, max(1, int(value))) if whole(value) else 1
+
+
+def whole(value: str | None) -> bool:
+    return re.fullmatch("[0-9]{1,6}", value or "") is not None
 
 
 def best_source(image) -> str:
     """The address of the picture: the smallest version that is sharp enough, or the plain one."""
     sets = [image.get("srcset"), image.get("data-srcset"), image.get("data-lazy-srcset")]
     sets += image.xpath("ancestor::picture[1]//source/@srcset")
-    wide = sorted((int(width), address) for text in filter(None, sets)
-                  for address, width in re.findall(r"(\S+)\s+(\d+)w", text) if not address.startswith("data:"))
+    wide = sorted((float(width), address) for text in filter(None, sets)
+                  for address, width in re.findall(r"([^\s,]\S*)\s+(\d+(?:\.\d+)?)w", text)
+                  if not address.startswith("data:"))
     if wide:
         return next((address for width, address in wide if width >= 1200), wide[-1][1])
     plain_ones = [image.get(name, "") for name in ("data-src", "data-lazy-src", "data-original", "src")]

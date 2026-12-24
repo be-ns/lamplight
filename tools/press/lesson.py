@@ -1,5 +1,7 @@
 """Lessons: a Markdown file with five sections becomes a short EPUB."""
 
+import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from html import escape
@@ -11,11 +13,12 @@ import lxml.html
 import markdown
 
 from . import catalog, epub, files, opener
-from .archive import display_font
+from .archive import display_font, sources
 from .body import Body, words_in
 from .fetch import Missing
-from .pictures import Pictures
-from .words import count, file_name, length, plain, tag
+from .pictures import Pictures, lacking
+from .record import Record
+from .words import count, file_name, length, plain, scrub, tag
 
 SOURCE = "Lessons"
 SECTIONS = ["Idea", "Example", "Question", "Answer", "What to keep"]
@@ -31,9 +34,12 @@ class Lesson:
 
 def read(path: Path) -> Lesson:
     """Parse and check a lesson. Raises ValueError with what to change."""
-    html = markdown.markdown(path.read_text("utf-8"), extensions=["tables", "sane_lists", "smarty"],
-                             output_format="xhtml")
-    root = lxml.html.fragment_fromstring(html, create_parent="div")
+    html = markdown.markdown(path.read_text("utf-8-sig"), output_format="xhtml",
+                             extensions=["tables", "sane_lists", "smarty", "fenced_code"])
+    root = scrub(lxml.html.fragment_fromstring(html, create_parent="div"))
+    if re.search(r"\[\^[^]\s]+\]", plain(root, lambda node: tag(node) in ("code", "pre"))) or any(
+            plain(link).startswith("^") for link in root.iter("a")):
+        raise ValueError("a lesson has no footnotes: write [words](address), and the address goes on the last page")
     blocks = [block for block in root if tag(block)]
     if not blocks or tag(blocks[0]) != "h1" or not plain(blocks[0]):
         raise ValueError("a lesson starts with its title: # Title")
@@ -68,40 +74,74 @@ def beside(address: str) -> bytes:
     parts = urlsplit(address)
     if parts.scheme != "file":
         raise Missing("a lesson's pictures must be files beside it")
-    return Path(unquote(parts.path)).read_bytes()
+    path = Path(unquote(parts.path))
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        raise Missing(f"{path.name} can't be read: {error.strerror}") from error
 
 
-def build(path: Path, card: Path) -> Path:
+def recall(path: Path, face: opener.Face) -> dict:
+    """A lesson's place in the catalog, read from its EPUB. Raises ValueError if it can't be."""
+    facts, parts = epub.read(path)
+    try:
+        pages = {name: lxml.etree.fromstring(parts[f"{name}.xhtml"]) for name in ("opener", *map(page_name, SECTIONS))}
+        day, order = date.fromisoformat(facts["date"]).isoformat(), int(path.name[:2])
+    except (KeyError, ValueError, lxml.etree.XMLSyntaxError) as error:
+        raise ValueError(f"{path.name} is not a lesson: {error}") from error
+    line = " ".join(plain(p) for p in pages["opener"].iterfind(".//{*}p[@class='standfirst']"))
+    return entry(path.name, order, facts["title"], line, sum(words_in(pages[page_name(name)]) for name in SECTIONS),
+                 day, face)
+
+
+def entry(name: str, order: int, title: str, standfirst: str, words: int, day: str, face: opener.Face) -> dict:
+    return {"file": name, "order": order, "title": title,
+            "title_stack": opener.stack(title, face, opener.room_for_title(standfirst, "")), "standfirst": standfirst,
+            "author": "", "topic": "", "words": words, "published": day, "added": day, "shelf": "new"}
+
+
+def page_name(section: str) -> str:
+    return section.lower().replace(" ", "-")
+
+
+def build(path: Path, card: Path, say: Callable[[str], None] = print) -> Path:
     """Build a lesson and add it to the catalog. The same title replaces the earlier version."""
     lesson = read(path)
     source, fonts = card / SOURCE, card / ".fonts"
-    known = files.read_json(source / ".catalog" / "all.json") or {"pieces": []}
-    others = [piece for piece in known["pieces"] if piece["title"] != lesson.title]
-    earlier = next((piece for piece in known["pieces"] if piece["title"] == lesson.title), None)
+    face, record = opener.Face(display_font(fonts)), Record()
+    known = files.read_json(source / ".catalog" / "all.json")
+    pieces = known["pieces"] if known else [recall(book, face) for book in files.in_order(source)[0]]
+    others = [piece for piece in pieces if piece["title"] != lesson.title]
+    earlier = next((piece for piece in pieces if piece["title"] == lesson.title), None)
     if len(others) >= catalog.ISSUE_PIECES:
         raise ValueError(f"{SOURCE} already holds {catalog.ISSUE_PIECES} lessons, the most a catalog can list")
 
     pictures = Pictures(beside, path.stem, fonts, path.parent / "redraws")
-    pages, words = [], 0
+    pages, words, links = [], 0, {}
     for name, section in lesson.sections.items():
-        body = Body(section, path.resolve().as_uri(), pictures, drop_cap=False)
+        body = Body(section, path.resolve().as_uri(), pictures, record, drop_cap=False)
         markup = f"<h2>{escape(name)}</h2>\n{body.markup}"
-        words += words_in(lxml.etree.fromstring(epub.XHTML.format(title="", body=markup).encode()))
-        pages.append((name.lower().replace(" ", "-"), name, markup))
+        document = lxml.etree.fromstring(epub.XHTML.format(title="", body=markup).encode())
+        words += words_in(document)
+        strange = lacking(plain(document), pictures.body_font)
+        if strange:
+            record.note(f"the reader's font doesn't have {strange}")
+        links |= {address: text for text, address in body.sources if address not in links}
+        pages.append((page_name(name), name, markup))
     if pictures.notes:
         raise ValueError("; ".join(pictures.notes))
+    if links:
+        pages.append(("sources", "Sources", sources([(text, address) for address, text in links.items()])))
+    for line in [f"left out: {line}" for line in record.left_out] + record.notes:
+        say(line)
 
-    stack = opener.stack(lesson.title, opener.Face(display_font(fonts)), opener.room_for_title(lesson.standfirst, ""))
-    front = opener.page(stack, lesson.standfirst, "", f"{length(words)} · Lesson")
     order = earlier["order"] if earlier else max((piece["order"] for piece in others), default=0) + 1
     day = earlier["added"] if earlier else date.today().isoformat()
-    name = file_name(order, lesson.title)
+    piece = entry(file_name(order, lesson.title), order, lesson.title, lesson.standfirst, words, day, face)
+    front = opener.page(piece["title_stack"], lesson.standfirst, "", f"{length(words)} · Lesson")
     book = epub.Book(lesson.title, [], f"lesson:{lesson.title}", day, lesson.title,
                      [("opener", lesson.title, front), *pages], pictures.files)
-    epub.write(source / name, book, display_font(fonts))
-    piece = {"file": name, "order": order, "title": lesson.title, "title_stack": stack,
-             "standfirst": lesson.standfirst, "author": "", "topic": "", "words": words, "published": day,
-             "added": day, "shelf": "new"}
+    epub.write(source / piece["file"], book, display_font(fonts))
     pieces = sorted([*others, piece], key=lambda piece: piece["order"])
     catalog.write(source, [{"key": "all", "kind": "lessons", "label": "Lessons", "numeral": "", "pieces": pieces}])
-    return source / name
+    return source / piece["file"]

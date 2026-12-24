@@ -9,44 +9,22 @@ import json
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tools" / "test")]
-
 import lxml.etree
 import lxml.html
 from PIL import Image
 
 import press_fixture as fixture
+from press_cases import EXAMPLE, ROOT, Folder, Press
 from press import __main__ as main
 from press import (archive, body, catalog, check, epub, fetch, files, lesson, load, magazine, opener, pictures,
                    sheet, words)
-
-EXAMPLE = ROOT / "tools" / "press" / "examples" / "why-ice-floats.md"
-
-
-class Folder(unittest.TestCase):
-    """A temporary folder with a card that has fonts."""
-
-    def setUp(self):
-        self.folder = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.folder)
-        self.card = self.folder / "card"
-        fixture.fonts(self.card)
-
-    def serve(self, pages: dict) -> fixture.Server:
-        server = fixture.Server(pages)
-        self.addCleanup(server.close)
-        return server
-
-    def fetcher(self, server: fixture.Server, pause: float = 0) -> fetch.Fetcher:
-        return fetch.Fetcher(self.folder / "cache", server.url, pause)
+from press.record import Record
 
 
 class Words(unittest.TestCase):
@@ -66,7 +44,6 @@ class Words(unittest.TestCase):
         self.assertEqual([words.minutes(n) for n in (1, 230, 231, 2300)], [1, 1, 2, 10])
         self.assertTrue(words.within(98, 100))
         self.assertFalse(words.within(97, 100))
-        self.assertEqual([words.roman(n) for n in (1, 4, 9, 26, 49)], ["I", "IV", "IX", "XXVI", "XLIX"])
 
 
 class Robots(unittest.TestCase):
@@ -176,6 +153,9 @@ def page(markup: str, url: str = magazine.SITE + "/issue/x/") -> fetch.Page:
     return fetch.Page(url, markup.encode(), "text/html")
 
 
+DAY = "<time>5 March 2026</time>"
+
+
 class Site(unittest.TestCase):
     def test_a_collection_page(self):
         pages = fixture.Magazine().pages
@@ -204,7 +184,7 @@ class Site(unittest.TestCase):
     def test_collections_go_from_the_newest_issue(self):
         found = magazine.collections([f"{magazine.SITE}/issue-{n}/" for n in ("09", "26", "10", "26")])
         self.assertEqual([c.key for c in found], ["26", "10", "09", "special", "notes", "notes-on-progress", "nop"])
-        self.assertEqual((found[2].label, found[2].numeral, found[2].kind), ("Issue 9", "IX", "issue"))
+        self.assertEqual((found[2].label, found[2].numeral, found[2].kind), ("Issue 9", "9", "issue"))
 
     def test_a_sitemap_without_its_pictures(self):
         self.assertEqual(magazine.sitemap(page(fixture.Magazine.sitemap(["/issue/a/"])[1].decode())),
@@ -223,18 +203,22 @@ class Site(unittest.TestCase):
         self.assertTrue(text.endswith("The ledger was found in a hat box. ↩"))
         for left in ("newsletter", "Share this", "printed magazine", "More like this", "minute read", "Words by"):
             self.assertNotIn(left, text)
-        self.assertEqual(set(found.left_out), {"newsletter", "adverts", "share tools", "other articles", "labels"})
+        self.assertEqual({line.partition(":")[0] for line in found.record.left_out},
+                         {"newsletter", "adverts", "share tools", "other articles", "labels",
+                          "shown when a player can't play"})
+        self.assertIn("newsletter: Get our newsletter New work every month. Go (8 words)", found.record.left_out)
+        self.assertEqual(found.record.notes, [])
         self.assertEqual(found.words, words.count(text))
 
     def test_nothing_large_is_taken_for_a_box(self):
         text = "".join(f"<p>{fixture.prose(i, 60)}</p>" for i in range(5))
         known = magazine.Listed(magazine.SITE + "/issue/x/", "X", ["A B"], "", "")
-        found = magazine.article(page(f'<main><h1>X</h1><div class="post-share-wrapper">{text}</div></main>'), known)
+        found = magazine.article(page(f'<main><h1>X</h1>{DAY}<div class="post-share-wrapper">{text}</div></main>'), known)
         self.assertEqual(found.words, words.count(words.plain(lxml.html.fromstring(f"<div>{text}</div>"))))
 
     def test_an_article_in_several_sections_is_kept_whole(self):
         parts = "".join(f"<section><p>{fixture.prose(i, 60)}</p></section>" for i in range(3))
-        found = magazine.article(page(f"<main><h1>X</h1>{parts}<p>A B is a writer.</p></main>"),
+        found = magazine.article(page(f"<main><h1>X</h1>{DAY}{parts}<p>A B is a writer.</p></main>"),
                              magazine.Listed(magazine.SITE + "/issue/x/", "X", ["A B"], "", ""))
         self.assertEqual(found.bio, "A B is a writer.")
         self.assertGreaterEqual(found.words, 180)
@@ -265,7 +249,7 @@ class Shown:
 
 class Bodies(unittest.TestCase):
     def body(self, markup: str) -> body.Body:
-        made = body.Body(lxml.html.fromstring(f"<div>{markup}</div>"), "https://site.example/a/", Shown())
+        made = body.Body(lxml.html.fromstring(f"<div>{markup}</div>"), "https://site.example/a/", Shown(), Record())
         lxml.etree.fromstring(f"<div>{made.markup}</div>")
         return made
 
@@ -489,36 +473,14 @@ class Sheets(unittest.TestCase):
             self.assertIn(f'"{name}"', parser)
 
 
-class Magazine(Folder):
-    """The whole way, from the site to a checked card."""
-
-    def setUp(self):
-        super().setUp()
-        self.pages_of = fixture.Magazine()
-        self.server = self.serve(self.pages_of.pages)
-        patch = mock.patch.object(magazine, "SITE", self.server.url)
-        patch.start()
-        self.addCleanup(patch.stop)
-
-    def run_press(self, fresh: bool = False) -> archive.Archive:
-        work = archive.Archive(self.card, self.fetcher(self.server), self.folder / "redraws", say=lambda text: None)
-        work.run(fresh)
-        return work
-
-    def report(self) -> dict:
-        report = json.loads((self.card / archive.REPORT).read_text())
-        return {words.squeeze(entry["url"]).rstrip("/").rpartition("/")[2]: entry for entry in report["articles"]}
-
-    def catalog(self, name: str) -> dict:
-        return json.loads((self.card / magazine.NAME / ".catalog" / f"{name}.json").read_text())
-
+class Magazine(Press):
     def test_everything_is_built_and_checked(self):
         work = self.run_press()
         self.assertEqual((work.built, work.missing), (6, 0))
         self.assertEqual(check.check(self.card), [])
         index = self.catalog("index")
         self.assertEqual([(i["key"], i["kind"], i["numeral"], i["year"], i["pieces"]) for i in index["issues"]],
-                         [("26", "issue", "XXVI", 2026, 2), ("25", "issue", "XXV", 2025, 1),
+                         [("26", "issue", "26", 2026, 2), ("25", "issue", "25", 2025, 1),
                           ("special", "special", "", 2025, 1), ("notes", "notes", "", 2025, 2)])
         self.assertEqual(index["issues"][0]["lead"], "The price of a bridge")
         lead = self.catalog("26")["pieces"][0]
@@ -678,7 +640,7 @@ class Magazine(Folder):
 
     def test_a_failed_rebuild_keeps_the_earlier_epub(self):
         self.run_press()
-        with mock.patch.object(archive, "MAKE", 2), mock.patch.object(magazine, "article", side_effect=ValueError("no")):
+        with mock.patch.object(archive, "MAKE", "another"), mock.patch.object(magazine, "article", side_effect=ValueError("no")):
             self.assertEqual(self.run_press().built, 6)
         self.assertIn("kept the earlier EPUB", self.report()["iron-gates"]["reason"])
         self.assertEqual(check.check(self.card), [])
@@ -809,11 +771,6 @@ class Checks(Folder):
 
 
 class Lessons(Folder):
-    def lesson(self, change=lambda text: text) -> Path:
-        path = self.folder / "lesson.md"
-        path.write_text(change(EXAMPLE.read_text()))
-        return path
-
     def test_the_example(self):
         path = lesson.build(EXAMPLE, self.card)
         self.assertEqual(path, self.card / "Lessons" / "01 Why ice floats.epub")
@@ -879,6 +836,7 @@ class Loading(Folder):
         reader = self.folder / "reader"
         self.assertRaises(load.LoadError, load.usb, self.card, reader, self.said.append)
         reader.mkdir()
+        (reader / ".crosspoint").mkdir()
         (reader / "Lessons").mkdir()
         (reader / "Lessons" / "mine.epub").write_bytes(b"mine")
         load.usb(self.card, reader, self.said.append)
