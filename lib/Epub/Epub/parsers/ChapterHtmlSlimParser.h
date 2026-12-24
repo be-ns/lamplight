@@ -169,6 +169,7 @@ class ChapterHtmlSlimParser {
   uint32_t recentLineOffsets[MAX_CARRIED_LINES] = {};  // visible offsets of this page's last lines, newest last
   uint8_t recentLineCount = 0;
 #if LAMPLIGHT
+  bool rubyInParagraph = false;
   int16_t lastLineBottom = 0;      // where the page's last text line ends, spacing included
   int narrowestJustifiedFont = 0;  // ParsedText::narrowestJustified() of the font measured last
   int narrowestJustified = 0;
@@ -283,6 +284,9 @@ class ChapterHtmlSlimParser {
 #if LAMPLIGHT
   int smallLineShift(int lineFontId) const;
   void alignToLineGrid(int layoutFontId, int paddingTop);
+  int onLineGrid(int y, int floor) const;
+  int lineSpace(const TextBlock& line) const;
+  bool keepsLineGrid(const TextBlock& line) const;
 #endif
   void openBoxScope(BlockStyle& ownStyle, const CssStyle& cssStyle);
   void closeBoxScope();

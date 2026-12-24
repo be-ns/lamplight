@@ -61,16 +61,24 @@ target_link_libraries(LineGridTest PRIVATE crosspoint_test_common GTest::gtest_m
 
 gtest_discover_tests(LineGridTest)
 
-# CrossPoint's own tests of the scripts that must not change, in a Lamplight build.
-get_target_property(KOREAN_SOURCES KoreanLineBreakingTest SOURCES)
-list(TRANSFORM KOREAN_SOURCES REPLACE "^KoreanLine" "${REPO_ROOT}/test/korean_line_breaking/KoreanLine")
-get_target_property(KOREAN_INCLUDES KoreanLineBreakingTest INCLUDE_DIRECTORIES)
-add_executable(KoreanLamplightTest ${KOREAN_SOURCES})
-target_compile_definitions(KoreanLamplightTest PRIVATE LAMPLIGHT=1)
-target_include_directories(KoreanLamplightTest PRIVATE ${KOREAN_INCLUDES})
-target_link_libraries(KoreanLamplightTest PRIVATE crosspoint_test_common GTest::gtest_main)
+# One of CrossPoint's own suites again, in a Lamplight build.
+function(crosspoint_suite name target dir)
+  get_target_property(sources ${target} SOURCES)
+  list(TRANSFORM sources PREPEND "${REPO_ROOT}/test/${dir}/" REGEX "^[^/]")
+  get_target_property(includes ${target} INCLUDE_DIRECTORIES)
+  get_target_property(libraries ${target} LINK_LIBRARIES)
+  add_executable(${name} ${sources} ${ARGN})
+  target_compile_definitions(${name} PRIVATE LAMPLIGHT=1)
+  target_include_directories(${name} PRIVATE ${includes} ${REPO_ROOT}/lib)
+  target_link_libraries(${name} PRIVATE ${libraries})
+  gtest_discover_tests(${name} TEST_PREFIX "${name}.")
+endfunction()
 
-gtest_discover_tests(KoreanLamplightTest TEST_PREFIX "Lamplight.")
+# Korean keeps CrossPoint's line breaker.
+crosspoint_suite(KoreanLamplightTest KoreanLineBreakingTest korean_line_breaking)
+# In safe mode every page is CrossPoint's.
+crosspoint_suite(SafeModePagesTest ChapterHtmlSlimParserTest chapter_html_slim_parser SafeMode.cpp)
+crosspoint_suite(SafeModeDashesTest EmDashLineBreakingTest em_dash_line_breaking SafeMode.cpp)
 
 set(FONT_ENGINE ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont)
 file(GLOB FREETYPE_SOURCES ${FONT_ENGINE}/src/freetype/*.c)

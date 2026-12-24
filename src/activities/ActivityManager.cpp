@@ -476,7 +476,7 @@ bool ActivityManager::isNightLightScreen() const {
 }
 
 void ActivityManager::inkChanged() {
-  if (currentActivity && currentActivity->followsInk()) requestUpdate();
+  if (currentActivity) currentActivity->inkChanged();
 }
 
 bool ActivityManager::isCrashReport() const { return currentActivity && currentActivity->name == "Crash"; }

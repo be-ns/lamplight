@@ -125,7 +125,7 @@ class ActivityManager {
   // Screens where the Home key means Night, painted or not: a tap while a book loads must not leave it.
   bool isNightLightScreen() const;
   bool isCrashReport() const;
-  // Redraws the current screen if it is set in the Lamplight fonts.
+  // Lets the current screen follow the light in the other ink.
   void inkChanged();
 #endif
   uint32_t visit() const { return screenVisit; }

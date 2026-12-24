@@ -2,7 +2,11 @@
 
 #if LAMPLIGHT
 
+#include <ArduinoJson.h>
+
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 
 #include "CrossPointSettings.h"
 #include "LampFonts.h"
@@ -34,31 +38,51 @@ inline constexpr Default DEFAULTS[] = {
     {&CrossPointSettings::pageTurnGesture, CrossPointSettings::SWIPE_ONLY, CrossPointSettings::TAP_AND_SWIPE},
     {&CrossPointSettings::previousPageGesture, CrossPointSettings::SWIPE_ONLY, CrossPointSettings::TAP_AND_SWIPE},
     {&CrossPointSettings::edgeLightSwipes, 0, 1},
-    // Home key: a tap is Night, holding it goes home
+    {&CrossPointSettings::frontlightWarmth, 50, 60},
+    {&CrossPointSettings::sleepScreen, CrossPointSettings::DARK, CrossPointSettings::COVER},
+};
+
+// Home key: a tap is Night, holding it goes home.
+inline constexpr Default HOME_KEY[] = {
     {&CrossPointSettings::homeButtonTapAction, keyAction(HomeButtonAction::Home),
      keyAction(HomeButtonAction::NightLight)},
     {&CrossPointSettings::homeButtonDoubleTapAction, keyAction(HomeButtonAction::ToggleFrontlight),
      keyAction(HomeButtonAction::Ignore)},
     {&CrossPointSettings::homeButtonLongPressAction, keyAction(HomeButtonAction::ReaderMenu),
      keyAction(HomeButtonAction::Home)},
-    {&CrossPointSettings::frontlightWarmth, 50, 60},
-    {&CrossPointSettings::sleepScreen, CrossPointSettings::DARK, CrossPointSettings::COVER},
 };
 
 inline void applyDefaults(CrossPointSettings& settings) {
   for (const Default& row : DEFAULTS) settings.*row.field = row.lamplight;
+  for (const Default& row : HOME_KEY) settings.*row.field = row.lamplight;
   strncpy(settings.sdFontFamilyName, LampFonts::DAY, sizeof(settings.sdFontFamilyName) - 1);
 }
 
-// A file CrossPoint wrote holds its defaults for everything never touched. The first
+// Before reading a file that CrossPoint wrote: what it leaves out means CrossPoint's default.
+inline void applyCrossPointDefaults(CrossPointSettings& settings) {
+  for (const Default& row : DEFAULTS) settings.*row.field = row.crosspoint;
+  for (const Default& row : HOME_KEY) settings.*row.field = row.crosspoint;
+}
+
+// After reading it. It holds CrossPoint's defaults for everything never touched. The first
 // time, give those Lamplight's defaults; anything that differs was a choice and stays.
-inline void adoptSettings(CrossPointSettings& settings) {
+inline void adoptSettings(CrossPointSettings& settings, const JsonVariantConst doc) {
+  // Files older than a setting have it filled in from an earlier one.
+  if (doc["paragraphIndentSpaces"].isNull()) settings.paragraphIndentSpaces = 2;
+  if (doc["homeButtonLongPressAction"].isNull() &&
+      settings.longPressMenuFunction == CrossPointSettings::LP_MENU_DISABLED) {
+    settings.homeButtonLongPressAction = keyAction(HomeButtonAction::ReaderMenu);
+  }
+  // Paragraphs need an indent or a space: no indent was chosen together with the space.
+  const bool choseSpace = settings.paragraphIndentSpaces == 0;
   for (const Default& row : DEFAULTS) {
     if (settings.*row.field == row.crosspoint) settings.*row.field = row.lamplight;
   }
-  const uint8_t home = keyAction(HomeButtonAction::Home);
-  if (settings.homeButtonTapAction != home && settings.homeButtonDoubleTapAction != home) {
-    settings.homeButtonLongPressAction = home;  // the key must still lead home
+  if (choseSpace) settings.extraParagraphSpacing = 1;
+  // The three presses belong together: one changed press keeps all three.
+  const auto untouched = [&settings](const Default& row) { return settings.*row.field == row.crosspoint; };
+  if (std::all_of(std::begin(HOME_KEY), std::end(HOME_KEY), untouched)) {
+    for (const Default& row : HOME_KEY) settings.*row.field = row.lamplight;
   }
   if (settings.sdFontFamilyName[0] == '\0') {
     strncpy(settings.sdFontFamilyName, LampFonts::DAY, sizeof(settings.sdFontFamilyName) - 1);

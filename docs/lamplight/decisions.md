@@ -9,7 +9,7 @@
 | Repository | Fork of CrossPoint with its history | Credit stays intact and upstream still merges |
 | Light changed by hand at Night | Becomes day at exactly the light you see, warmth included | No jump in color under your finger |
 | Leaving safe mode | A minute of normal use clears the count; the next restart tries Lamplight again | No setting to find when something is broken |
-| Coming from CrossPoint | Home key settings you changed stay; untouched ones get Lamplight's defaults, once | CrossPoint saves its defaults to the card, so they look like choices |
+| Coming from CrossPoint | Settings you changed stay; untouched ones get Lamplight's defaults, once. The Home key's three presses count as one setting | CrossPoint saves its defaults to the card, so they look like choices |
 | Safe mode and recovery | Start with the light off | CrossPoint's saved light can be far brighter than Night |
 | Drop cap lines | Set as part of the whole paragraph at the narrow width; the rest is then set again at full width | One breaker, no special case |
 | Below 32 letters a line | Ragged right, at most two hyphens in a row | Justified text needs room to hide its spare space |
@@ -17,6 +17,7 @@
 | Page caches | Versions are CrossPoint's plus 100 | Neither firmware reads the other's pages from a shared card |
 | Changing between day and night ink | The light moves first; the page follows with one fast refresh once it has settled and no finger is on the glass | One change at a time, no flash |
 | Day and night fonts | Same font ids, whole files kept in memory | A Night tap never lays the page out again and never waits for the card |
+| Font files missing or broken | A cut is used only when all its styles load. Night then keeps the day cut, and a day cut that does not fit in memory is read from the card | A page in two weights looks like a mistake |
 | Gray edges at Night | Off | A gray pass is a second flash in the dark |
 | Baselines | Body text always starts on a whole line. Margins round to the nearest line, up when something is in the way | Pages match front to back, and small book margins do not open empty lines |
 | Small headings and captions | Take a whole body line and share its baseline | The rhythm of the page stays |
@@ -30,3 +31,8 @@
 | The book's indent and centered text | Win over the reader settings | The settings are for running text that doesn't say |
 | Table cells | No first-line indent | It made short rows wrap |
 | A picture and its caption | Move to the next page together | Unless the picture has the page to itself |
+| Page height | Counted in baselines: the first at 62, the last at or above 708 | 20 lines at the default size, whatever room a face takes above and below |
+| Paragraphs | An indent or space between them, never neither | Turning off CrossPoint's space must not run paragraphs together |
+| Night on a page with a picture | One fast refresh, then the picture's grays | Without the second step the dark half of a photo turns solid black |
+| A Night tap and the cleaning refresh | A tap never sets one off and never counts as a page | The flash would come exactly when you asked for dark |
+| Tests on the simulator | `test/lampsim`, run with the real firmware and compared by pixels and refreshes | Unit tests did not see any of the faults found there |

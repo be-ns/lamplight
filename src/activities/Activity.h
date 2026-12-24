@@ -50,8 +50,8 @@ class Activity {
   virtual bool requiresExclusiveStorageLoop() const { return false; }
   virtual bool isReaderActivity() const { return false; }
 #if LAMPLIGHT
-  // True when the screen is set in the Lamplight fonts and must be redrawn in the other ink.
-  virtual bool followsInk() const { return isReaderActivity(); }
+  // The light went to or from Night. A screen set in the Lamplight fonts asks for an update.
+  virtual void inkChanged() {}
 #endif
   virtual bool acceptsRemoteInput() const { return false; }
   // Returns true when the activity schedules its own forced refresh.

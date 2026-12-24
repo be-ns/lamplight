@@ -43,7 +43,7 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   };
   // Bump when the same spec values lay out differently, so old clipping word ranges stop matching.
 #if LAMPLIGHT
-  mix(lamplight::layoutOn ? 104 : 102);
+  mix(lamplight::layoutOn ? 106 : 102);
 #else
   constexpr uint32_t LAYOUT_SIGNATURE_VERSION = 2;
   mix(LAYOUT_SIGNATURE_VERSION);

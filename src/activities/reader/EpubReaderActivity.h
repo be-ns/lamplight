@@ -31,6 +31,12 @@ class EpubReaderActivity final : public ReaderActivity {
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
   std::unique_ptr<Section> section = nullptr;
+#if LAMPLIGHT
+  int sectionFontId = 0;          // the font `section` is laid out in
+  bool inkRedrawPending = false;  // the light went to or from Night
+  int shownSpine = -1;            // the page on the panel
+  int shownPage = -1;
+#endif
   int currentSpineIndex = 0;
   int nextPageNumber = 0;
   std::optional<uint16_t> pendingPageJump;
@@ -76,6 +82,9 @@ class EpubReaderActivity final : public ReaderActivity {
     bool valid = false;
     int page = -1;
     uint16_t pageCount = 0;  // highlights saved without text offsets match on the chapter's page count
+#if LAMPLIGHT
+    bool nightInk = false;
+#endif
   };
   PagePrerender pagePrerender;
   // Boards with a panel driver that can leave the waveform time free; false
@@ -307,6 +316,12 @@ class EpubReaderActivity final : public ReaderActivity {
   void loop() override;
   void prepareForSleep() override;
   void render(RenderLock&& lock) override;
+#if LAMPLIGHT
+  void inkChanged() override {
+    inkRedrawPending = true;
+    requestUpdate();
+  }
+#endif
 
   bool pageTurn(bool isForward) override;
   bool skipPages(int amount) override;

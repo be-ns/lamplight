@@ -24,7 +24,6 @@ void LampNight::begin(const bool restoreLight, const bool savedOn, const uint8_t
     state.lightOn = false;
   }
   active = true;
-  inkIsNight = state.isNight;
   fade.jump(state.output());
   write(fade.target());
 }
@@ -32,6 +31,7 @@ void LampNight::begin(const bool restoreLight, const bool savedOn, const uint8_t
 void LampNight::toggleNight() {
   if (!active) return;
   state.toggleNight();
+  inkAsked = false;
   fade.start(state.output(), millis());
   changed();
 }
@@ -51,9 +51,9 @@ void LampNight::tick() {
   if (steady && unsaved && now - changedAt >= SAVE_DELAY_MS) save();
 }
 
-bool LampNight::takeInkChange() {
-  if (!active || !steady || inkIsNight == state.isNight) return false;
-  inkIsNight = state.isNight;
+bool LampNight::takeInkChange(const bool drawnAtNight) {
+  if (!active || !steady || inkAsked || drawnAtNight == state.isNight) return false;
+  inkAsked = true;
   return true;
 }
 

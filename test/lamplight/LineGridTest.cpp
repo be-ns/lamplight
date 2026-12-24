@@ -19,10 +19,13 @@
 namespace {
 
 constexpr int STEP = 34;
-constexpr int BODY_ASCENDER = 24;
+constexpr int BODY_ASCENDER = 32;
+constexpr int BODY_HEIGHT = 43;  // of the font itself: its lowest letters reach into the next line
 constexpr int SMALL_FONT = 67;   // 0.67 of the body size
 constexpr int LARGE_FONT = 200;  // twice the body size
-constexpr int SMALL_ASCENDER = 16;
+constexpr int SMALL_ASCENDER = 21;
+constexpr int SMALL_HEIGHT = 29;
+constexpr int VIEWPORT_HEIGHT = 19 * STEP + BODY_HEIGHT;
 
 // The page of a book in Lamplight's own size: 20 lines of 34 px.
 class LineGridTest : public ::testing::Test {
@@ -35,9 +38,9 @@ class LineGridTest : public ::testing::Test {
   std::shared_ptr<Epub> epub;
 
   void SetUp() override {
-    renderer.fontLineHeights = {{0, 31}, {SMALL_FONT, 21}, {LARGE_FONT, 62}};
+    renderer.fontLineHeights = {{0, BODY_HEIGHT}, {SMALL_FONT, SMALL_HEIGHT}, {LARGE_FONT, 85}};
     renderer.fontSizePixels = {{0, 31.0f}, {SMALL_FONT, 21.0f}, {LARGE_FONT, 62.0f}};
-    renderer.fontAscenders = {{0, BODY_ASCENDER}, {SMALL_FONT, SMALL_ASCENDER}, {LARGE_FONT, 48}};
+    renderer.fontAscenders = {{0, BODY_ASCENDER}, {SMALL_FONT, SMALL_ASCENDER}, {LARGE_FONT, 64}};
     renderer.fontMap.emplace(SMALL_FONT, EpdFontFamily(12, nullptr));
     renderer.fontMap.emplace(LARGE_FONT, EpdFontFamily(12, nullptr));
     renderer.setFontVariantProvider(
@@ -61,8 +64,8 @@ class LineGridTest : public ::testing::Test {
     const std::string html = "<html><body>" + body + "</body></html>";
     file.write(html.data(), html.size());
     file.close();
-    ChapterHtmlSlimParser parser{epub,  path, renderer, 0,  1.1f, false, 0,  424,     684, false,
-                                 false, {},   true,     "", "",   0,     {}, nullptr, &css};
+    ChapterHtmlSlimParser parser{epub, path, renderer, 0,  1.1f, false, 0,       424, VIEWPORT_HEIGHT, false, false,
+                                 {},   true, "",       "", 0,    {},    nullptr, &css};
     parser.publisherFonts = PublisherFonts::All;
     parser.completePageFn = [this](std::unique_ptr<Page> page, uint16_t, uint16_t, uint32_t) {
       pages.push_back(std::move(page));
@@ -97,7 +100,7 @@ class LineGridTest : public ::testing::Test {
       if (line.font == LARGE_FONT) continue;
       const int ascender = line.font == SMALL_FONT ? SMALL_ASCENDER : BODY_ASCENDER;
       EXPECT_EQ((line.y + ascender - BODY_ASCENDER) % STEP, 0) << "page " << line.page << " y " << line.y;
-      EXPECT_LE(line.y + (line.font == SMALL_FONT ? 21 : 31), 684);
+      EXPECT_LE(line.y + (line.font == SMALL_FONT ? SMALL_HEIGHT : BODY_HEIGHT), VIEWPORT_HEIGHT);
     }
   }
 };
@@ -144,6 +147,67 @@ TEST_F(LineGridTest, HeadingCarriedToTheNextPageStartsOnItsFirstLine) {
   EXPECT_EQ(all[18].y, BODY_ASCENDER - SMALL_ASCENDER);
   EXPECT_EQ(all[19].y, STEP);
   expectSharedBaselines();
+}
+
+// Wherever the page ends, a large heading and the first lines after it land on the grid of the page they are on.
+TEST_F(LineGridTest, LargeHeadingsMoveWithTheirParagraphOntoTheGrid) {
+  int carried = 0;
+  for (const char* margin : {"0", "9px 0", "20px 0 0 0", "0 0 15px 0"}) {
+    for (int above = 8; above <= 19; ++above) {
+      for (const int wordCount : {5, 12, 20, 60}) {
+        pages.clear();
+        std::string body;
+        for (int i = 0; i < above; ++i) body += "<p>Line.</p>";
+        layOut(body + "<h1>Heading</h1><p>" + words(wordCount) + "</p>" + body,
+               std::string("h1 { font-size: 2em; margin: ") + margin + "; }");
+        SCOPED_TRACE(std::string(margin) + ", " + std::to_string(above) + " lines above, " + std::to_string(wordCount) +
+                     " words");
+        expectSharedBaselines();
+        const auto all = lines();
+        for (size_t i = 1; i < all.size(); ++i) {
+          if (all[i].page != all[i - 1].page) continue;
+          EXPECT_GE(all[i].y - all[i - 1].y, all[i - 1].font == LARGE_FONT ? 62 : STEP);
+        }
+        carried += all[above].page == 1 && all[above].font == LARGE_FONT;
+      }
+    }
+  }
+  EXPECT_GT(carried, 10);
+}
+
+TEST_F(LineGridTest, LinksMoveWithTheirLine) {
+  std::string body;
+  for (int i = 0; i < 17; ++i) body += "<p>Line.</p>";
+  layOut(body + "<h1>Heading</h1><p><a href='#one'>one</a> " + words(100) + "</p>",
+         "h1 { font-size: 2em; margin: 9px 0; }");
+  ASSERT_GE(pages.size(), 2u);
+  ASSERT_EQ(pages[1]->links.size(), 1u);
+  const auto all = lines();
+  ASSERT_EQ(all[17].font, LARGE_FONT);
+  ASSERT_EQ(all[17].page, 1);
+  EXPECT_EQ(pages[1]->links[0].y, all[18].y);
+  EXPECT_EQ(all[18].y % STEP, 0);
+}
+
+TEST_F(LineGridTest, TextReturnsToTheGridAfterALargerWord) {
+  layOut("<p>" + words(30) + "<span class='big'>word</span> " + words(200) + "</p>", ".big { font-size: 2em; }");
+  const auto all = lines();
+  size_t large = 0;
+  while (all[large].y % STEP == 0 && all[large + 1].y - all[large].y == STEP) ++large;
+  ASSERT_LT(large + 2, all.size());
+  for (size_t i = large + 1; i < all.size(); ++i) EXPECT_EQ(all[i].y % STEP, 0) << "line " << i;
+  EXPECT_LE(all[large + 1].y - all[large].y, 2 * STEP);
+}
+
+// A paragraph wholly in larger words keeps an even step instead of skipping lines.
+TEST_F(LineGridTest, ParagraphsInLargerWordsStayEven) {
+  renderer.fontLineHeights[130] = 40;
+  renderer.fontAscenders[130] = BODY_ASCENDER + 7;
+  renderer.fontMap.emplace(130, EpdFontFamily(12, nullptr));
+  layOut("<p><span class='big'>" + words(60) + "</span></p>", ".big { font-size: 1.3em; }");
+  const auto all = lines();
+  ASSERT_GT(all.size(), 5u);
+  for (size_t i = 1; i < all.size() && all[i].page == 0; ++i) EXPECT_EQ(all[i].y - all[i - 1].y, 44);
 }
 
 TEST_F(LineGridTest, TightParagraphMarginsDoNotOpenEmptyLines) {

@@ -8,6 +8,7 @@
 #include <Logging.h>
 
 #include <cctype>
+#include <climits>
 #include <string_view>
 
 #include "HapticFeedback.h"
@@ -197,11 +198,34 @@ inline bool grayText() {
 // Fast page turns between two cleaning refreshes. The clean one flashes, so it
 // comes half as often at night.
 inline int pagesPerCleaning() {
+  const int pages = SETTINGS.getRefreshFrequency();
 #if LAMPLIGHT
-  if (LAMP_FONTS.nightInk()) return 2 * SETTINGS.getRefreshFrequency();
+  if (LAMP_FONTS.nightInk() && pages <= INT_MAX / 2) return 2 * pages;  // INT_MAX is "never"
 #endif
-  return SETTINGS.getRefreshFrequency();
+  return pages;
 }
+
+#if LAMPLIGHT
+// While the page is redrawn only for its ink: one fast refresh, whatever was due.
+// The cleaning count goes on as if nothing had been shown.
+struct InkRedrawScope {
+  InkRedrawScope(const bool active, int& pagesUntilFullRefresh)
+      : active(active), pages(pagesUntilFullRefresh), saved(pagesUntilFullRefresh) {
+    if (active) pages = INT_MAX;
+  }
+  ~InkRedrawScope() {
+    if (active) pages = saved;
+  }
+  InkRedrawScope(const InkRedrawScope&) = delete;
+  InkRedrawScope& operator=(const InkRedrawScope&) = delete;
+
+  const bool active;
+
+ private:
+  int& pages;
+  const int saved;
+};
+#endif
 
 // One helper, blocking or deferred: the async form starts the refresh and
 // returns so the caller can overlap CPU work with the panel's refresh time.

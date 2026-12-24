@@ -73,6 +73,9 @@ class LampFonts {
   // One step of loading a cut. False once it is done, with or without success.
   bool loadStep(CutIndex index);
   TtfEpdFont* load(CutIndex index);
+  static void drop(Cut& cut);
+  // Else the day cut stays: words would run into each other in a style that is missing.
+  static bool nightHasEveryStyle();
   void dropSizes(GfxRenderer& renderer);
 
   Cut cuts[CUT_COUNT];

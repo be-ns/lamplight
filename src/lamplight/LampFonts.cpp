@@ -54,6 +54,10 @@ LampFonts& LampFonts::getInstance() {
 bool LampFonts::loadStep(const CutIndex index) {
   Cut& cut = cuts[index];
   if (cut.done) return false;
+  if (index == NIGHT_CUT && !nightHasEveryStyle()) {
+    cut.done = true;
+    return false;
+  }
   const auto* family = sdFontSystem.registry().findFamily(FAMILIES[index]);
   if (family && family->vector && cut.nextFile < family->files.size()) {
     const auto& file = family->files[cut.nextFile++];
@@ -61,24 +65,39 @@ bool LampFonts::loadStep(const CutIndex index) {
     size_t length = 0;
     const uint8_t role = file.style & 3;
     if (!cut.font) cut.font = makeUniqueNoThrow<TtfEpdFont>();
-    if (cut.font && !cut.bytes[role] && family->filePath(file, path, sizeof(path))) {
-      cut.bytes[role] = readFile(path, length);
-      if (cut.bytes[role]) {
-        cut.font->addResidentSource(role, cut.bytes[role].get(), static_cast<uint32_t>(length));
-      } else {
-        LOG_ERR("LFNT", "Could not read %s", path);
-      }
+    if (cut.font && family->filePath(file, path, sizeof(path))) cut.bytes[role] = readFile(path, length);
+    if (cut.bytes[role]) {
+      cut.font->addResidentSource(role, cut.bytes[role].get(), static_cast<uint32_t>(length));
+      return true;
     }
-    return true;
+    // Without one style the engine would slant or thicken another, in other widths than
+    // the page was laid out with. All styles or none.
+    LOG_ERR("LFNT", "Could not read %s", path);
+    drop(cut);
   }
   cut.done = true;
   // Its own size is never drawn; every size is a variant that shares its faces.
   if (cut.font && !cut.font->load(15, /*twoBit=*/true, /*glyphCacheBytes=*/4 * 1024, /*maxGlyphs=*/64)) {
     LOG_ERR("LFNT", "Could not load %s", FAMILIES[index]);
-    cut.font.reset();
-    for (auto& bytes : cut.bytes) bytes.reset();
+    drop(cut);
   }
   return false;
+}
+
+void LampFonts::drop(Cut& cut) {
+  cut.font.reset();
+  for (auto& bytes : cut.bytes) bytes.reset();
+}
+
+bool LampFonts::nightHasEveryStyle() {
+  const auto* dayFiles = sdFontSystem.registry().findFamily(DAY);
+  const auto* nightFiles = sdFontSystem.registry().findFamily(NIGHT);
+  if (!nightFiles) return false;
+  const auto inNight = [nightFiles](const SdCardFontFileInfo& file) {
+    return std::any_of(nightFiles->files.begin(), nightFiles->files.end(),
+                       [&file](const SdCardFontFileInfo& other) { return (other.style & 3) == (file.style & 3); });
+  };
+  return !dayFiles || std::all_of(dayFiles->files.begin(), dayFiles->files.end(), inNight);
 }
 
 TtfEpdFont* LampFonts::load(const CutIndex index) {
@@ -134,7 +153,8 @@ int LampFonts::fontId(GfxRenderer& renderer, const Face face, const uint8_t poin
 
   TtfEpdFont* cut = nullptr;
   if (night) cut = load(NIGHT_CUT);
-  if (!cut) cut = load(face == Face::Display ? DISPLAY_INDEX : DAY_CUT);
+  if (!cut && face == Face::Display) cut = load(DISPLAY_INDEX);
+  if (!cut) cut = load(DAY_CUT);
   if (!cut) return builtinFor(points);
 
   if (sizes.size() >= MAX_SIZES) {
@@ -166,14 +186,20 @@ void LampFonts::useInk(GfxRenderer& renderer, const bool wantNight) {
   if (night == wantNight) return;
   night = wantNight;
   dropSizes(renderer);
+  // What failed before may have been a passing lack of memory.
+  for (Cut& cut : cuts) {
+    if (cut.done && !cut.font) {
+      cut.done = false;
+      cut.nextFile = 0;
+    }
+  }
   sdFontSystem.reloadLampFont(renderer);
 }
 
 void LampFonts::release(GfxRenderer& renderer) {
   dropSizes(renderer);
   for (Cut& cut : cuts) {
-    cut.font.reset();
-    for (auto& bytes : cut.bytes) bytes.reset();
+    drop(cut);
     cut.nextFile = 0;
     cut.done = false;
   }

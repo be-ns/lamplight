@@ -992,9 +992,22 @@ void SdCardFontSystem::reloadLampFont(GfxRenderer& renderer) {
   const uint8_t size = ttfPointSize_;
   const bool hadFallbacks = !ttfUiIds_.empty();
   unloadTtf(renderer);
-  loadLampFamily(renderer, size, hadFallbacks);
+  if (loadLampFamily(renderer, size, hadFallbacks)) return;
+  if (const auto* family = registry_.findFamily(LampFonts::DAY)) {
+    loadTtfFamily(*family, renderer, /*registryWasDirty=*/false, hadFallbacks);
+  }
 }
 #endif
+
+int SdCardFontSystem::streamedFontId(const std::string& family, const uint8_t size) const {
+#if LAMPLIGHT
+  // The same files as in LampFonts, so chapters laid out with either stay valid. Not when a style is missing.
+  if (LampFonts::isReaderFamily(family) && canShareTtfSources(ttfSources_)) {
+    return computeTtfFontId(LampFonts::DAY, LAMP_FONTS.readerKey(), size);
+  }
+#endif
+  return computeTtfFontId(family.c_str(), ttf_->contentKey(), size);
+}
 
 void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
                                      const bool registryWasDirty, const bool setupFallbacks) {
@@ -1036,7 +1049,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
     renderer.removeFont(ttfFontId_);
     if (ttf_->load(size, /*twoBit=*/true, cacheBytes, maxGlyphs)) {
       ttf_->build(" ");
-      ttfFontId_ = computeTtfFontId(family.name.c_str(), ttf_->contentKey(), size);
+      ttfFontId_ = streamedFontId(family.name, size);
       renderer.insertFont(ttfFontId_, ttf_->family());
       renderer.registerTtfFont(ttfFontId_, ttf_.get());
       ttfPointSize_ = size;
@@ -1086,7 +1099,7 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   // Seed the regular face's glyph cache; other styles + glyphs fault on demand.
   ttf_->build(" ");
 
-  ttfFontId_ = computeTtfFontId(family.name.c_str(), ttf_->contentKey(), size);
+  ttfFontId_ = streamedFontId(family.name, size);
   renderer.insertFont(ttfFontId_, ttf_->family());
   renderer.registerTtfFont(ttfFontId_, ttf_.get());
   ttfFamily_ = family.name;

@@ -146,6 +146,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   CrossPointSettings& s = *this;
   bool needsResave = false;
+#if LAMPLIGHT
+  if (doc["lamplight"].isNull()) lamplight::applyCrossPointDefaults(s);
+#endif
 
   auto clamp = [](uint8_t val, uint8_t maxVal, uint8_t def) -> uint8_t { return val < maxVal ? val : def; };
 
@@ -320,7 +323,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 #if LAMPLIGHT
   if (doc["lamplight"].isNull()) {
-    lamplight::adoptSettings(s);
+    lamplight::adoptSettings(s, doc);
     needsResave = true;
   }
 #endif

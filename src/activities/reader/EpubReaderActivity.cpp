@@ -1830,6 +1830,19 @@ void EpubReaderActivity::renderBook() {
 
   const ReaderRenderSpec renderSpec = SETTINGS.readerRenderSpec(viewportWidth, viewportHeight);
 
+#if LAMPLIGHT
+  if (section && sectionFontId != renderSpec.fontId) {
+    // The font of this ink could not load and another stands in: lay the chapter out for it, and return
+    // to the same text.
+    rememberCurrentContentOffset();
+    cachedSpineIndex = currentSpineIndex;
+    cachedChapterTotalPageCount = section->pageCount;
+    nextPageNumber = section->currentPage;
+    section.reset();
+  }
+  sectionFontId = renderSpec.fontId;
+#endif
+
   if (!section) {
     idlePrewarmOffset = 0;
     // A prerendered page belongs to the chapter layout that is being replaced.
@@ -2247,6 +2260,14 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const auto t0 = millis();
   const int fontId = SETTINGS.getReaderFontId();
   ImageBlock::clearRenderFailures();
+#if LAMPLIGHT
+  const bool samePage = shownSpine == currentSpineIndex && shownPage == section->currentPage;
+  shownSpine = currentSpineIndex;
+  shownPage = section->currentPage;
+  const ReaderUtils::InkRedrawScope inkRedraw(
+      std::exchange(inkRedrawPending, false) && samePage && overlay == Overlay::None && !forcedRefreshPending,
+      pagesUntilFullRefresh);
+#endif
 
   struct PxcSlotGuard {
     ~PxcSlotGuard() { ImageBlock::releaseRenderCache(); }
@@ -2259,6 +2280,9 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   if (turnDirection == 0) pagePrerender.valid = false;
   const bool prerenderHit =
       PRERENDER_BUILT && pagePrerender.valid && section && ReaderUtils::grayText() &&
+#if LAMPLIGHT
+      pagePrerender.nightInk == LAMP_FONTS.nightInk() &&
+#endif
       pagePrerender.page == section->currentPage && pagePrerender.pageCount == section->pageCount &&
       pagePrerender.planeBytes == renderer.getBufferSize() && renderer.hasFrameBuffer() && !page->hasImages();
   pagePrerender.valid = false;
@@ -2672,6 +2696,9 @@ void EpubReaderActivity::prerenderAdjacentPage(const int fontId, const int margi
 
   pre.page = target;
   pre.pageCount = section->pageCount;
+#if LAMPLIGHT
+  pre.nightInk = LAMP_FONTS.nightInk();
+#endif
   pre.valid = true;
   // The adjacent page's glyphs are now cached, so the idle prewarm starts one
   // page further on in the same direction.

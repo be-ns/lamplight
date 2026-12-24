@@ -1042,7 +1042,9 @@ void loop() {
   // Not while a finger still moves the light.
   int touchX = 0;
   int touchY = 0;
-  if (!mappedInputManager.isScreenTouchHeld(touchX, touchY) && LAMP_NIGHT.takeInkChange()) activityManager.inkChanged();
+  if (!mappedInputManager.isScreenTouchHeld(touchX, touchY) && LAMP_NIGHT.takeInkChange(LAMP_FONTS.nightInk())) {
+    activityManager.inkChanged();
+  }
 #endif
 
   // Bluetooth page turner, before the USB drive's early return: a card handed to USB stops the radio

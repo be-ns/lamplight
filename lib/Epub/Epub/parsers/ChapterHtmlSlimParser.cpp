@@ -54,11 +54,7 @@ constexpr uint8_t TABLE_ROW_SEPARATOR_THICKNESS = 1;
 constexpr int16_t TABLE_MIN_CELL_WIDTH_LINE_HEIGHTS = 3;
 
 constexpr const char* HEADER_TAGS[] = {"h1", "h2", "h3", "h4", "h5", "h6"};
-#if LAMPLIGHT
-constexpr const char* BLOCK_TAGS[] = {"p", "li", "div", "br", "blockquote", "ul", "ol", "pre", "figure", "figcaption"};
-#else
 constexpr const char* BLOCK_TAGS[] = {"p", "li", "div", "br", "blockquote", "ul", "ol", "pre", "figure"};
-#endif
 constexpr const char* BOLD_TAGS[] = {"b", "strong"};
 constexpr const char* ITALIC_TAGS[] = {"i", "em"};
 constexpr const char* UNDERLINE_TAGS[] = {"u", "ins"};
@@ -262,9 +258,14 @@ bool isInternalEpubLink(const char* href) {
   return true;
 }
 
-bool isHeaderOrBlock(const char* name) {
-  return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
+bool isBlock(const char* name) {
+#if LAMPLIGHT
+  if (lamplight::layoutOn && strcmp(name, "figcaption") == 0) return true;
+#endif
+  return matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS));
 }
+
+bool isHeaderOrBlock(const char* name) { return matches(name, HEADER_TAGS, std::size(HEADER_TAGS)) || isBlock(name); }
 
 bool isTableStructuralTag(const char* name) {
   return strcmp(name, "table") == 0 || strcmp(name, "tr") == 0 || strcmp(name, "td") == 0 || strcmp(name, "th") == 0;
@@ -656,7 +657,7 @@ void ChapterHtmlSlimParser::armFirstLetterDropCap(const char* tagName, const std
   dropCap.lines = lines;
   dropCap.bold = firstLetter.hasFontWeight() && firstLetter.fontWeight == CssFontWeight::Bold;
 #if LAMPLIGHT
-  if (firstLetter.defined.fontFamily && publisherFonts != PublisherFonts::Off) {
+  if (lamplight::layoutOn && firstLetter.defined.fontFamily && publisherFonts != PublisherFonts::Off) {
     dropCap.fontFamily = firstLetter.fontFamily;
   }
 #endif
@@ -821,10 +822,9 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
   const int capHeight = (lines - 1) * lineHeight + bodyCapTop;
   const int scale256 = std::clamp(capHeight * 256 / sourceCapTop, 256, 4096);
 
+  int capWidth = renderer.getSpaceWidth(layoutFontId, EpdFontFamily::REGULAR);  // the gap to the text
 #if LAMPLIGHT
-  int capWidth = 7;  // the gap to the text
-#else
-  int capWidth = renderer.getSpaceWidth(layoutFontId, EpdFontFamily::REGULAR);
+  if (lamplight::layoutOn) capWidth = 7;
 #endif
   const auto* cursor = reinterpret_cast<const unsigned char*>(text);
   while (const uint32_t cp = utf8NextCodepoint(&cursor)) {
@@ -2355,7 +2355,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->applyFirstLineStyle(name, classAttr, idAttr);
     self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
     self->updateEffectiveInlineStyle();
-  } else if (matches(name, BLOCK_TAGS, std::size(BLOCK_TAGS))) {
+  } else if (isBlock(name)) {
     if (strcmp(name, "br") == 0) {
       if (self->partWordBufferIndex > 0) {
         // flush word preceding <br/> to currentTextBlock before calling startNewTextBlock
@@ -3435,7 +3435,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   uint32_t carriedOffsets[MAX_CARRIED_LINES] = {};
   std::vector<PageLink> carriedLinks;
   int16_t carriedTop = 0;
-  const int16_t carriedBottom = currentPageNextY;
+  int16_t carriedBottom = currentPageNextY;
   for (size_t i = 0; i < carry; ++i) {
     carried[carry - 1 - i] = std::move(currentPage->elements.back());
     currentPage->elements.pop_back();
@@ -3480,6 +3480,29 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   currentPageNextY = 0;
   currentPageVisibleOffsetSet = false;
 
+#if LAMPLIGHT
+  // Lines that followed a large heading were on the grid of the old page, not of this one.
+  int lineTops[MAX_CARRIED_LINES] = {};
+  int16_t down[MAX_CARRIED_LINES] = {};
+  int gridShift = 0;
+  int above = 0;  // where the line before ends
+  for (size_t i = 0; i < carry; ++i) {
+    const TextBlock& block = *static_cast<const PageLine&>(*carried[i]).getBlock();
+    lineTops[i] = carried[i]->yPos - smallLineShift(block.blockFontId(fontId));
+    const int top = lineTops[i] - carriedTop + gridShift;
+    if (i > 0 && keepsLineGrid(block)) gridShift += onLineGrid(top, above) - top;
+    down[i] = static_cast<int16_t>(gridShift);
+    carried[i]->yPos = static_cast<int16_t>(carried[i]->yPos + gridShift);
+    above = lineTops[i] - carriedTop + gridShift + lineSpace(block);
+  }
+  for (PageLink& link : carriedLinks) {
+    size_t line = 0;
+    while (line + 1 < carry && lineTops[line + 1] < link.y + link.height) ++line;
+    link.y = static_cast<int16_t>(link.y + down[line]);
+  }
+  carriedBottom = static_cast<int16_t>(carriedBottom + gridShift);
+  lastLineBottom = static_cast<int16_t>(carry > 0 ? lastLineBottom - carriedTop + gridShift : 0);
+#endif
   for (size_t i = 0; i < carry; ++i) {
     carried[i]->yPos = static_cast<int16_t>(carried[i]->yPos - carriedTop);
     setCurrentPageVisibleOffset(carriedOffsets[i]);
@@ -3518,9 +3541,28 @@ void ChapterHtmlSlimParser::alignToLineGrid(const int layoutFontId, const int pa
     floor = currentPage->elements.back()->getTag() == TAG_PageLine ? lastLineBottom : currentPageNextY;
   }
   if (!boxScopes.empty()) floor += paddingTop;
-  int aligned = (currentPageNextY + step / 2) / step * step;
-  if (aligned < floor) aligned = (floor + step - 1) / step * step;
-  currentPageNextY = static_cast<int16_t>(aligned);
+  currentPageNextY = static_cast<int16_t>(onLineGrid(currentPageNextY, floor));
+}
+
+// The whole line nearest to y that does not start above `floor`.
+int ChapterHtmlSlimParser::onLineGrid(const int y, const int floor) const {
+  const int step = std::max(1, renderer.getLineHeight(fontId, lineCompression));
+  const int nearest = (y + step / 2) / step * step;
+  return nearest >= floor ? nearest : (floor + step - 1) / step * step;
+}
+
+int ChapterHtmlSlimParser::lineSpace(const TextBlock& line) const {
+  const int lineFontId = line.blockFontId(fontId);
+  return std::max(renderer.getLineHeight(lineFontId, lineCompression),
+                  renderer.getLineHeight(fontId, lineCompression)) +
+         line.extraAscent(renderer, fontId) + line.getRubyShift(renderer.getFontAscenderSize(lineFontId));
+}
+
+// False for lines that take more than a line: large type, large words, and ruby, whose paragraphs keep an
+// even step of their own.
+bool ChapterHtmlSlimParser::keepsLineGrid(const TextBlock& line) const {
+  return lamplight::layoutOn && tableDepth == 0 && !layoutParagraphHasDropCap && !rubyInParagraph &&
+         lineSpace(line) == renderer.getLineHeight(fontId, lineCompression);
 }
 #endif
 
@@ -3548,6 +3590,12 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     currentPageVisibleOffsetSet = false;
   }
 
+#if LAMPLIGHT
+  if (rubyShift > 0) rubyInParagraph = true;
+  const bool onGrid = keepsLineGrid(*line);
+  if (onGrid) alignToLineGrid(lineFontId, 0);
+#endif
+
   if (currentPageNextY + contentHeight > viewportHeight) {
     size_t paragraphLines = 0;
     const size_t carry = linesToCarry(paragraphLines);
@@ -3567,6 +3615,9 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
     breakPageCarryingLines(carry, paragraphLines, visibleOffset);
 #endif
     if (stopRequested) return;
+#if LAMPLIGHT
+    if (onGrid) alignToLineGrid(lineFontId, 0);
+#endif
   }
   setCurrentPageVisibleOffset(visibleOffset);
 
@@ -3644,6 +3695,9 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
             : 0;
     paragraphLinesOnPage = 0;
     layoutParagraphHasDropCap = false;
+#if LAMPLIGHT
+    rubyInParagraph = false;
+#endif
   }
 
   // Latch again after layout: extractLine can drop a whole line (TextBlock

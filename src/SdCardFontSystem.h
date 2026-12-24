@@ -103,6 +103,8 @@ class SdCardFontSystem {
   // glyph set per page. registryWasDirty forces a reload even if unchanged.
   void loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer, bool registryWasDirty,
                      bool setupFallbacks = true);
+  // The id of the family in ttf_, read from its files on demand.
+  int streamedFontId(const std::string& family, uint8_t size) const;
 #if LAMPLIGHT
   bool loadLampFamily(GfxRenderer& renderer, uint8_t size, bool setupFallbacks);
 #endif
