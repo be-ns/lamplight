@@ -1,5 +1,6 @@
 // Runs the script: fingers, keys, waiting and screenshots.
 #include <Arduino.h>
+#include <esp_system.h>
 
 #include <fstream>
 #include <sstream>
@@ -125,7 +126,11 @@ void run(const Line& l) {
       sleepUntilUs(std::max(nowUs() + FINGER_STEP, std::min(last + QUIET, start + IDLE_LIMIT)));
     }
   } else if (v == "sleep") {
-    if (machine->lineActed) return;  // it slept and something woke it
+    if (machine->lineActed) {  // a boot later: it slept and woke, or never slept
+      if (machine->resetReason != ESP_RST_DEEPSLEEP)
+        fail("line " + std::to_string(l.number) + ": the device restarted instead of going to sleep");
+      return;
+    }
     machine->lineActed = true;
     pressPower(1500 * MS);
     sleepUs(SLEEP_LIMIT);
