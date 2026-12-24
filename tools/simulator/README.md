@@ -14,11 +14,12 @@ cmake -S tools/simulator -B build/lampsim -G Ninja
 ninja -C build/lampsim -j3
 ```
 
-The libraries come from `.pio/libdeps/x4pro`, so build `env:x4pro` once first, or pass `-DLAMPSIM_LIBDEPS=<path>`. They must carry the patches that build applies. The i18n, web page and font headers are made by the scripts the device build uses.
+The libraries come from `.pio/libdeps/x4pro`, so build `env:x4pro` once first, or pass `-DLAMPSIM_LIBDEPS=<path>`. They must carry the patches that build applies. The i18n, web page and font headers are made by the scripts the device build uses; it does not matter which of the two builds runs first.
 
 | Option | Default | |
 | --- | --- | --- |
-| `LAMPSIM_LIBDEPS` | `.pio/libdeps/x4pro` | downloaded libraries |
+| `LAMPSIM_FIRMWARE` | `../..` | the firmware to build, so one simulator can serve several worktrees |
+| `LAMPSIM_LIBDEPS` | `.pio/libdeps/x4pro` in that firmware | downloaded libraries |
 | `LAMPSIM_SANITIZE` | `OFF` | address and undefined-behaviour sanitizers |
 | `LAMPSIM_32BIT` | `ON` | `size_t`, `long` and pointers as wide as on the ESP32 |
 | `LAMPSIM_VERSION` | `simulator` | the version the firmware shows |
@@ -56,6 +57,7 @@ One command a line, `#` starts a comment. Coordinates are pixels of the upright 
 | `key up\|down\|power [MS]` | a side key, 100 ms |
 | `cmd TEXT` | send `CMD:TEXT` over serial |
 | `shot NAME` | save `NAME.png` |
+| `text NAME` | save `NAME.text.jsonl`, the text on the glass |
 | `sleep` | hold Power until the device is in deep sleep |
 | `wake` | hold Power while asleep |
 | `crash` | restart as after a panic |
@@ -67,6 +69,8 @@ While the device sleeps, touches and keys other than Power are logged as `ignore
 
 **Screenshots** show the glass, not the frame buffer: 480x800, 8-bit gray, with the refreshes that finished so far, including gray passes and inversion. A shot during a refresh shows the image before it. Image grays are 0, 89, 204 and 255, the values the driver aims for. The one gray of antialiased text is drawn as 128, which is a guess.
 
+**NAME.text.jsonl** lists the text of the last finished refresh, one object a line in the order it was drawn: `x` and `baseline` in screen pixels, `font` (the id the firmware passed), `style` (the bits of `EpdFontFamily::Style`, 1 is bold and 2 italic), `black` and `text`. `drawn_font` appears when another font stood in, `scale` (of 256) on drop caps. A book page has one line per word. The list starts anew when the firmware clears the frame, so text under a popup is still in it. Text turned sideways is not.
+
 **events.jsonl** has one object a line: `t` in milliseconds since the first power on, `boot`, `type` and more.
 
 | `type` | |
@@ -74,7 +78,7 @@ While the device sleeps, touches and keys other than Power are logged as `ignore
 | `boot` | `reason`: power_on, wake, software, panic |
 | `refresh` | `mode`, `start`, `nominal_ms`, `changed` pixels and the `region` [x, y, w, h] they are in; written when the refresh ends |
 | `light` | frontlight PWM: `hz`, `bits`, `cool`, `warm` |
-| `sleep`, `shot`, `clock_set`, `ignored` | |
+| `sleep`, `shot`, `text`, `clock_set`, `ignored` | |
 | `log_error` | a firmware log line with `[ERR]` |
 | `panel_unknown_waveform`, `panel_write_while_busy` | the panel was driven in a way the simulator does not know, or too early |
 | `firmware_deadlock`, `error` | something is wrong; the exit code is not 0 |

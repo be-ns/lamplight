@@ -32,6 +32,7 @@ struct Pending {
   bool active = false;
   std::vector<uint8_t> glass;
   std::string fields;
+  std::string text;
 } pending;
 
 uint64_t lastActivityUs = 0;
@@ -101,6 +102,7 @@ void finishPending() {
   if (!pending.active) return;
   pending.active = false;
   memcpy(p().glass, pending.glass.data(), pending.glass.size());
+  snprintf(machine->shownText, sizeof(machine->shownText), "%s", pending.text.c_str());
   event("refresh", "%s", pending.fields.c_str());
 }
 
@@ -163,6 +165,7 @@ void refresh() {
              wave.name, static_cast<unsigned long long>(nowMs()), wave.ms);
   }
   pending.fields = fields;
+  pending.text = drawnText();
   pending.active = true;
   warnedBusyWrite = false;
   p().busyUntilUs = nowUs() + wave.ms * 1000ull;

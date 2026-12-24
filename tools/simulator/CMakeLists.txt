@@ -2,7 +2,12 @@
 cmake_minimum_required(VERSION 3.22)
 project(lampsim C CXX)
 
-get_filename_component(FIRMWARE "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+get_filename_component(REPOSITORY "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(LAMPSIM_FIRMWARE "${REPOSITORY}" CACHE PATH "Firmware tree to build; its git-ignored web page headers are written there")
+get_filename_component(FIRMWARE "${LAMPSIM_FIRMWARE}" ABSOLUTE)
+if(NOT EXISTS "${FIRMWARE}/src/main.cpp" OR NOT EXISTS "${FIRMWARE}/freeink-sdk/libs")
+  message(FATAL_ERROR "No firmware with its freeink-sdk submodule in ${FIRMWARE}.")
+endif()
 set(LAMPSIM_LIBDEPS "${FIRMWARE}/.pio/libdeps/x4pro" CACHE PATH "Libraries PlatformIO downloaded for env:x4pro")
 set(LAMPSIM_VERSION "simulator" CACHE STRING "Version the firmware shows; fixed, so screenshots do not change per commit")
 option(LAMPSIM_32BIT "Build with -m32, so size_t, long and hashes match the ESP32" ON)
@@ -26,14 +31,18 @@ endif()
 
 set(GENERATED "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GENERATED}/i18n" "${GENERATED}/fonts")
+# All of lib/I18n is built from a copy. The device build leaves its own I18nKeys.h
+# in lib/I18n, where the quoted include in I18n.h would find it before ours.
 file(GLOB I18N_SOURCES CONFIGURE_DEPENDS "${FIRMWARE}/lib/I18n/translations/*")
 file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${FIRMWARE}/src/*.html" "${FIRMWARE}/src/*.js" "${FIRMWARE}/src/*.css"
      "${FIRMWARE}/src/*.svg")
 file(GLOB FONT_SOURCES CONFIGURE_DEPENDS "${FIRMWARE}/lib/EpdFont/builtinFonts/*.h")
 add_custom_command(
   OUTPUT "${GENERATED}/i18n/I18nKeys.h" "${GENERATED}/i18n/I18nStrings.h" "${GENERATED}/i18n/I18nStrings.cpp"
+         "${GENERATED}/i18n/I18n.h" "${GENERATED}/i18n/I18n.cpp"
   COMMAND "${Python3_EXECUTABLE}" scripts/gen_i18n.py lib/I18n/translations "${GENERATED}/i18n"
-  DEPENDS ${I18N_SOURCES} "${FIRMWARE}/scripts/gen_i18n.py"
+  COMMAND "${CMAKE_COMMAND}" -E copy lib/I18n/I18n.h lib/I18n/I18n.cpp "${GENERATED}/i18n"
+  DEPENDS ${I18N_SOURCES} "${FIRMWARE}/scripts/gen_i18n.py" "${FIRMWARE}/lib/I18n/I18n.h" "${FIRMWARE}/lib/I18n/I18n.cpp"
   WORKING_DIRECTORY "${FIRMWARE}"
   VERBATIM)
 # build_html.py writes its git-ignored headers next to the pages.
@@ -147,6 +156,7 @@ set(INCLUDES "${CMAKE_CURRENT_SOURCE_DIR}/shims" "${GENERATED}/i18n" "${GENERATE
              "${FIRMWARE}/lib/expat" "${SDK}/font/FreeInkFont/third_party/stb"
              "${SDK}/font/FreeInkFont/third_party/freetype/include" "${SDK}/hardware/SDCardManager/src")
 file(GLOB LIB_DIRS LIST_DIRECTORIES true "${FIRMWARE}/lib/*")
+list(REMOVE_ITEM LIB_DIRS "${FIRMWARE}/lib/I18n")
 foreach(lib ${SDK_LIBS})
   list(APPEND LIB_DIRS "${SDK}/${lib}")
 endforeach()
@@ -170,8 +180,8 @@ target_include_directories(flags INTERFACE ${INCLUDES})
 file(GLOB_RECURSE FIRMWARE_SOURCES CONFIGURE_DEPENDS "${FIRMWARE}/src/*.cpp" "${FIRMWARE}/lib/*.cpp"
      "${FIRMWARE}/lib/*.c")
 list(FILTER FIRMWARE_SOURCES EXCLUDE REGEX
-     "/(test|tests|third_party|scripts)/|/src/platform/|/lib/expat/|/lib/I18n/I18nStrings.cpp$")
-list(APPEND FIRMWARE_SOURCES "${GENERATED}/i18n/I18nStrings.cpp")
+     "/(test|tests|third_party|scripts)/|/src/platform/|/lib/expat/|/lib/I18n/")
+list(APPEND FIRMWARE_SOURCES "${GENERATED}/i18n/I18n.cpp" "${GENERATED}/i18n/I18nStrings.cpp")
 
 set(LIBRARY_SOURCES "${FIRMWARE}/lib/expat/xmlparse.c" "${FIRMWARE}/lib/expat/xmlrole.c"
                     "${FIRMWARE}/lib/expat/xmltok.c")
@@ -198,6 +208,16 @@ add_executable(lampsim ${SIM_SOURCES} ${FIRMWARE_SOURCES})
 target_link_libraries(lampsim PRIVATE libraries)
 add_dependencies(lampsim generated_headers)
 set_source_files_properties(${SIM_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra")
+# src/text.cpp listens in on these calls, and looks at the renderer's private state.
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/text.cpp" PROPERTIES COMPILE_OPTIONS
+                                                                                  "-Wall;-Wextra;-fno-access-control")
+foreach(symbol 11clearScreenEh
+               8drawTextEiiiPKcbN13EpdFontFamily5StyleEN9BidiUtils11BidiBaseDirEa
+               8drawTextEiiiRKNS_11LaidOutTextEbN13EpdFontFamily5StyleEN9BidiUtils11BidiBaseDirEa
+               16drawCenteredTextEiiPKcbN13EpdFontFamily5StyleEN9BidiUtils11BidiBaseDirE
+               19drawScaledCodepointEijN13EpdFontFamily5StyleEiii)
+  target_link_options(lampsim PRIVATE "-Wl,--wrap=_ZNK11GfxRenderer${symbol}")
+endforeach()
 
 # Plain C in place of the vector assembly.
 file(GLOB IMAGE_OPS "${FIRMWARE}/lib/ImageOps/src/*.cpp")

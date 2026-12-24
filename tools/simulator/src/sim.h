@@ -16,6 +16,7 @@ constexpr int PANEL_W = 800;  // the controller scans the glass sideways
 constexpr int PANEL_H = 480;
 constexpr size_t PLANE_BYTES = PANEL_W / 8 * PANEL_H;
 constexpr size_t RTC_MEMORY_MAX = 16 * 1024;
+constexpr size_t SHOWN_TEXT_MAX = 128 * 1024;
 constexpr uint64_t NEVER = UINT64_MAX;
 
 // The display controller, plus the glass it drives.
@@ -61,6 +62,7 @@ struct Machine {
   uint8_t gauge[0x60];  // battery gauge registers, powered by the cell itself
 
   Panel panel;
+  char shownText[SHOWN_TEXT_MAX];  // the text on the glass, one JSON object a line
 };
 extern Machine* machine;
 
@@ -103,6 +105,9 @@ bool panelBusy();
 uint64_t panelLastActivityUs();  // 0 until this boot has drawn something
 void panelSettle();              // a refresh in flight finishes on its own when the ESP resets
 bool writePng(const std::string& path);
+
+// --- text.cpp ---
+std::string drawnText();  // drawn since the frame was last cleared, one JSON object a line
 
 // --- card.cpp ---
 bool cardOpen(const std::string& image, bool fresh);

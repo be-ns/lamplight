@@ -34,7 +34,7 @@ constexpr Verb VERBS[] = {
     {"wait", 1, 1, false},  {"tap", 2, 2, false},  {"hold", 3, 3, false},      {"drag", 5, 5, false},
     {"drag2", 6, 6, false}, {"home", 0, 0, false}, {"home_hold", 0, 1, false}, {"key", 1, 2, true},
     {"cmd", 1, 99, true},   {"shot", 1, 1, true},  {"sleep", 0, 0, false},     {"wake", 0, 0, false},
-    {"crash", 0, 0, false}, {"idle", 0, 0, false}, {"clock", 1, 1, false},
+    {"crash", 0, 0, false}, {"idle", 0, 0, false}, {"clock", 1, 1, false},     {"text", 1, 1, true},
 };
 
 int number(const Line& l, size_t i, int fallback = 0) { return i < l.args.size() ? atoi(l.args[i].c_str()) : fallback; }
@@ -49,6 +49,14 @@ void shot(const Line& l) {
   const std::string path = outDirectory + "/" + l.args[0] + ".png";
   if (!writePng(path)) fail("cannot write " + path);
   event("shot", "\"name\":%s", jsonString(l.args[0]).c_str());
+}
+
+void text(const Line& l) {
+  const std::string path = outDirectory + "/" + l.args[0] + ".text.jsonl";
+  FILE* f = fopen(path.c_str(), "wb");
+  const bool ok = f && fputs(machine->shownText, f) >= 0;
+  if (!f || fclose(f) != 0 || !ok) fail("cannot write " + path);
+  event("text", "\"name\":%s", jsonString(l.args[0]).c_str());
 }
 
 void moveClock(const Line& l) {
@@ -113,6 +121,8 @@ void run(const Line& l) {
     sleepUs(50 * MS);
   } else if (v == "shot") {
     shot(l);
+  } else if (v == "text") {
+    text(l);
   } else if (v == "idle") {
     const uint64_t start = nowUs();
     for (;;) {
@@ -183,8 +193,8 @@ bool loadScript(const std::string& path) {
       }
     } else if (l.verb == "key" && l.args[0] != "up" && l.args[0] != "down" && l.args[0] != "power") {
       wrong = "key is up, down or power";
-    } else if (l.verb == "shot" && l.args[0].find('/') != std::string::npos) {
-      wrong = "a shot name cannot hold a slash";
+    } else if ((l.verb == "shot" || l.verb == "text") && l.args[0].find('/') != std::string::npos) {
+      wrong = "a name cannot hold a slash";
     }
     if (!wrong.empty()) {
       fprintf(stderr, "lampsim: %s:%d: %s\n", path.c_str(), number, wrong.c_str());
@@ -217,6 +227,8 @@ bool scriptWhileAsleep() {
       machine->nowUs = std::max(machine->nowUs, machine->lineUntilUs);
     } else if (l.verb == "shot") {
       shot(l);
+    } else if (l.verb == "text") {
+      text(l);
     } else if (l.verb == "clock") {
       moveClock(l);
     } else if (l.verb == "crash" || l.verb == "cmd") {
