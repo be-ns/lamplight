@@ -32,7 +32,7 @@ They test the firmware against `docs/lamplight/spec.md`. T1 to T3 are the unit t
 
 ### Long runs
 
-T6 for real books. It reads every page by day and at Night, 60 articles in about three minutes. Pictures of real articles stay out of the repository.
+T6 for real books. It reads every page by day and at Night, 60 articles in about three minutes. Pictures of real articles stay out of the repository. Its last line names the letters that were drawn as a box, and the report has them for each book as `boxes`.
 
 ```sh
 python3 test/lampsim/prove.py --part 1/4 --report proof.jsonl --evidence pictures card

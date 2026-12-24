@@ -7,6 +7,10 @@
 #include <cstring>
 #include <limits>
 
+#if LAMPLIGHT
+#include "LampSaves.h"
+#endif
+
 bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& doc) {
   Storage.mkdir("/.crosspoint");
   String json;
@@ -16,7 +20,11 @@ bool PersistableStoreBase::writeDocToFile(const char* path, const JsonDocument& 
     LOG_ERR("PERSIST", "Out of memory writing %s", path);
     return false;
   }
-  if (!Storage.writeFile(path, json)) {
+  const bool written = Storage.writeFile(path, json);
+#if LAMPLIGHT
+  lamplight::saves::report(written);
+#endif
+  if (!written) {
     LOG_ERR("PERSIST", "Failed to write %s", path);
     return false;
   }

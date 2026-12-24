@@ -42,6 +42,7 @@ void LampScreen::onExit() {
 
 void LampScreen::loop() {
   if (!shown.load(std::memory_order_acquire)) return;
+  if (saveNotice.look() || saveNotice.over(millis())) requestUpdate();
   if (boxOpen()) {
     if (boxInput()) requestUpdate();
     return;
@@ -78,12 +79,18 @@ void LampScreen::loop() {
 }
 
 void LampScreen::render(RenderLock&&) {
+  saveNotice.frame();
   renderer.clearScreen();
   LampPen pen(renderer);
   draw(pen);
   drawBox(pen);
+  // A menu or a sentence comes first. The note then gets its whole time.
+  saveNotice.look();
+  const bool note = saveNotice.draws(!boxOpen(), millis());
+  if (note) pen.footNote(tr(STR_LAMP_NOT_SAVED));
   shown.store(true, std::memory_order_release);
   renderer.displayBuffer(refresh);
+  if (note) saveNotice.shown(millis());
   refresh = HalDisplay::FAST_REFRESH;
 }
 

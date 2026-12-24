@@ -270,6 +270,151 @@ class Card(DamageCase):
         said = " ".join(run.said(name) for name in ("home", *(f"s{i}" for i in range(8))))
         self.assertTrue(re.search(r"full|not saved|not kept|no room|could not|failed", said.lower()), "nothing was said")
 
+    NOT_SAVED = "Could not save to the card."
+    NOT_KEPT = "This passage was not kept."
+    # What a person would miss. The reader writes each of these again and again.
+    SAVED = (
+        "progress.bin",
+        "state.json",
+        "recent.json",
+        "settings.json",
+        "My Clippings.txt",
+        "clippings/",
+        "lamplight/",
+    )
+
+    def saved(self, run):
+        """The files the reader keeps for you, as they are on the card after a run."""
+        changes = run.out / "card-changes"
+        files = {str(file.relative_to(changes)): file.read_bytes() for file in changes.rglob("*") if file.is_file()}
+        return {
+            name: data
+            for name, data in files.items()
+            if any(part in name for part in self.SAVED) and not name.endswith(".tmp")
+        }
+
+    def assertNote(self, run, shot):
+        """The words stand in a frame over the foot of the screen, inside the column of the text."""
+        self.assertIn(self.NOT_SAVED, run.said(shot))
+        glass = run.shot(shot)
+        self.assertFrame(glass, 28, 683, 424, 108)
+        words = glass.box(30, 685, 450, 789)
+        self.assertGreaterEqual(words[0], 28 + 12)
+        self.assertLessEqual(words[2], 452 - 12)
+        said = [piece for piece in run.pieces(shot) if piece["baseline"] > 683]
+        self.assertEqual(" ".join(piece["text"] for piece in said).count(self.NOT_SAVED), 1)
+
+    def test_the_message_comes_once_over_the_page(self):
+        """It says what happened, goes by itself, and reading goes on under it."""
+        before = self.run_script(FIRST_PAGE + LOOK("page") + NEXT_PAGE + LOOK("next") + NEXT_PAGE + SLEEP)
+        with self.card_image() as files:
+            files.fill()
+        turns = "".join(NEXT_PAGE + LOOK(f"turn{i}") for i in range(4))
+        script = "wake\n" + LOOK("said") + "drag 120 400 400 400 150\n" + LOOK("under") + "wait 6000\n"
+        run = self.run_script(script + LOOK("gone") + turns + GO_HOME + LOOK("home"), "--continue")
+        self.assertNote(run, "said")
+        self.assertBlank(run.shot("said"), 0, 683, 28, 117)
+        self.assertBlank(run.shot("said"), 452, 683, 28, 117)
+        # The page before, turned to while the words were there. They stay behind.
+        self.assertSamePage(before.shot("next"), run.shot("under"))
+        self.assertSamePage(before.shot("next"), run.shot("gone"))
+        fast = [e for e in run.between("said", "gone") if e["mode"] not in ("turn", "text", "text_first", "fast")]
+        self.assertEqual(fast, [], "the message must not flash the page")
+        for name in ("under", "gone", "turn0", "turn1", "turn2", "turn3", "home"):
+            self.assertNotIn(self.NOT_SAVED, run.said(name))
+        self.assertHome(run, "home")
+
+    def test_the_message_comes_once_on_home(self):
+        """Home says it too, and a touch does what it always does."""
+        page = self.run_script(FIRST_PAGE + LOOK("page") + GO_HOME + SLEEP).shot("page")
+        with self.card_image() as files:
+            files.fill()
+        script = "wake\n" + HOME + LOOK("said") + CONTINUE + LOOK("page") + NEXT_PAGE + LOOK("next") + GO_HOME
+        run = self.run_script(script + LOOK("home") + "wait 6000\n" + LOOK("later"), "--continue")
+        self.assertNote(run, "said")
+        self.assertHome(run, "said")
+        self.assertSamePage(page, run.shot("page"))
+        for name in ("page", "next", "home", "later"):
+            self.assertNotIn(self.NOT_SAVED, run.said(name))
+
+    def test_a_passage_that_was_not_kept_does_not_look_kept(self):
+        keep = self.keep_words(FIRST_PAGE, (60, 315), (300, 350))
+        plain = self.run_script(FIRST_PAGE + LOOK("page") + GO_HOME + SLEEP)
+        page = plain.shot("page")
+        saved = self.saved(plain)
+        with self.card_image() as files:
+            files.fill()
+        looks = "".join(f"wait 300\ntext s{i}\n" for i in range(8))
+        script = "wake\n" + HOME + "wait 6000\n" + CONTINUE + keep + "shot said\n" + looks + "wait 9000\n"
+        run = self.run_script(script + LOOK("later") + GO_HOME + SLEEP, "--continue")
+        said = " ".join(run.said(f"s{i}") for i in range(8))
+        self.assertIn(self.NOT_KEPT, said)
+        self.assertNotIn(self.NOT_SAVED, said, "one thing at a time")
+        self.assertSamePage(page, run.shot("later"))
+        self.assertNotIn(self.NOT_KEPT, run.said("later"))
+        self.assertEqual(self.saved(run), saved)
+        self.assertFalse(run.wrote("My Clippings.txt"))
+        # On a card with room the same touches leave a mark on the page.
+        kept = self.run_script(FIRST_PAGE + keep + "wait 4000\n" + LOOK("kept"))
+        self.assertTrue(kept.wrote("My Clippings.txt"))
+        with self.assertRaises(AssertionError):
+            self.assertSamePage(page, kept.shot("kept"))
+
+    def test_a_passage_that_could_not_be_removed_is_still_there(self):
+        """It is not gone for a moment and back after a restart. The list says why it stays."""
+        keep = self.keep_words(FIRST_PAGE, (60, 315), (300, 350))
+        kept = FIRST_PAGE + keep
+        remove = "tap 240 400\nidle\nwait 800\n"
+        for word in ("More", "Passages"):
+            remove += self.press(kept + remove, word)
+        listed = self.run_script(kept + remove + "idle\ntext list\n")
+        words = listed.file("My Clippings.txt").decode().split("\n\n")[1].split("\n")[0]
+        row = next(piece["baseline"] for piece in listed.pieces("list") if words.startswith(piece["text"][:9]))
+        remove += f"hold 240 {row - 6} 800\nidle\nwait 500\n"
+        for word in ("Remove", "Remove it for good"):
+            remove += self.press(kept + remove, word)
+        before = self.run_script(kept + "wait 3000\n" + SLEEP)
+        saved = self.saved(before)
+        with self.card_image() as files:
+            files.fill()
+        script = "wake\nidle\nwait 7000\n" + remove + LOOK("asked") + "tap 240 400\n" + LOOK("list")
+        run = self.run_script(script + "wait 6000\n" + LOOK("later"), "--continue")
+        self.assertIn(self.NOT_SAVED, run.said("asked"))
+        for name in ("asked", "list", "later"):
+            self.assertIn(words[:9], run.said(name))
+        for name in ("list", "later"):
+            self.assertNotIn(self.NOT_SAVED, run.said(name), "said once")
+        self.assertEqual(self.saved(run), saved)
+
+    def test_what_was_saved_before_stays_and_room_brings_all_back(self):
+        keep = self.keep_words(FIRST_PAGE, (60, 315), (300, 350))
+        more = self.keep_words(FIRST_PAGE + keep, (60, 485), (300, 520))  # another passage of the page
+        before = self.run_script(FIRST_PAGE + keep + LOOK("page") + GO_HOME + SLEEP)
+        page = before.shot("page")
+        saved = self.saved(before)
+        for part in self.SAVED:
+            self.assertTrue(any(part in name for name in saved), f"{part} was not saved: {sorted(saved)}")
+        with self.card_image() as files:
+            filled = files.fill()
+        turns = NEXT_PAGE + NEXT_PAGE + "home\nidle\nwait 2500\n"  # Night too, for light.json
+        full = self.run_script("wake\n" + HOME + CONTINUE + turns + GO_HOME + SLEEP, "--continue")
+        self.assertEqual(self.saved(full), saved)
+        self.assertGreater(len([e for e in full.events if e["type"] == "log_error"]), 2)
+        with self.card_image() as files:
+            files.make_room(filled)
+        looks = "".join(f"wait 300\ntext s{i}\n" for i in range(8))
+        script = "wake\n" + HOME + LOOK("home") + CONTINUE + LOOK("page") + more + "shot kept\n" + looks
+        run = self.run_script(script + NEXT_PAGE + LOOK("on") + SLEEP, "--continue")
+        said = " ".join(run.said(name) for name in ("home", "page", "on", *(f"s{i}" for i in range(8))))
+        self.assertNotIn(self.NOT_SAVED, said)
+        self.assertNotIn(self.NOT_KEPT, said)
+        self.assertSamePage(page, run.shot("page"))
+        self.assertEqual(run.file("My Clippings.txt").count(b"=========="), 2)
+        self.assertTrue(run.file("My Clippings.txt").startswith(saved["My Clippings.txt"]))
+        again = self.run_script("wake\n" + LOOK("again"), "--continue")
+        self.assertSamePage(run.shot("on"), again.shot("again"))
+        self.assertNotIn(self.NOT_SAVED, again.said("again"))
+
     def test_taken_out(self):
         """A message instead of Home. With the card back, everything is as it was."""
         page = self.run_script(FIRST_PAGE + NEXT_PAGE + LOOK("before") + GO_HOME + SLEEP).shot("before")

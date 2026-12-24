@@ -2,7 +2,10 @@
 
 Screen: Reader page  
 Level: Major  
-State: open
+State: fixed
+
+Fixed: every save of the place, Passages, settings and Lamplight's lists reports to `lamplight::saves`. At the first one that fails the reader says so once over the foot of the screen, and again only after a save that worked or a restart.
+"This passage was not kept" now has its 2.5 s from when it is on the glass; a full card answers so slowly that it was over before.
 
 ## Steps
 

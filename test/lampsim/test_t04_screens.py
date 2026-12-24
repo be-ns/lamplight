@@ -30,6 +30,7 @@ from measure import (
     foot,
     width,
     BOLD,
+    ITALIC,
 )
 
 HOME = "idle\nwait 500\n"
@@ -465,6 +466,13 @@ class LightSheet(ScreenCase):
             self.assertBlank(run.shot("sheet"), 0, y, LEFT, 30)
             self.assertBlank(run.shot("sheet"), RIGHT + 2, y, 480 - RIGHT - 2, 30)
 
+    def test_the_value_ends_at_the_edge(self):
+        """It is placed by the end of its ink. An italic f reaches past the place of the next letter."""
+        run = self.run_script(FIRST_PAGE + SHEET + LOOK("off") + "tap 240 194\n" + LOOK("on"))
+        for shot in ("off", "on"):
+            box = run.shot(shot).box(300, 136, 480, 170)
+            self.assertIn(box[2], (RIGHT - 1, RIGHT), f"the value of the light, {shot}")
+
     @both_letters
     def test_at_night(self):
         run = self.look(FIRST_PAGE + "home\nidle\nwait 1500\n" + SHEET + LOOK("sheet"))
@@ -472,6 +480,24 @@ class LightSheet(ScreenCase):
         self.assertLess(sum(row[28:452].count(0) for row in glass[34:118]), 424 * 84 * 0.3, "a white bar")
         self.assertAcross(glass, 34, 28, 452, 2)
         self.assertText(run, "sheet", "Night", 73, BUTTON, left=112)
+
+
+class TextPanel(ScreenCase):
+    """The values of the reader's Text panel stand against the right edge of the column."""
+
+    def setUp(self):
+        super().setUp()
+        self.magazine = Magazine(self.card)
+
+    def test_the_values_end_at_the_edge(self):
+        toolbar = FIRST_PAGE + "tap 240 400\nidle\nwait 800\n"
+        run = self.run_script(toolbar + self.press(toolbar, "Text") + LOOK("panel"))
+        glass = run.shot("panel")
+        values = [p for p in run.pieces("panel") if p["style"] & 3 == ITALIC and p["x"] > 300 and p["baseline"] > 420]
+        self.assertIn("Off", [piece["text"] for piece in values], run.said("panel")[-300:])
+        for piece in values:
+            box = glass.box(piece["x"] - 8, piece["baseline"] - 24, 480, piece["baseline"] + 9)
+            self.assertIn(box[2], (RIGHT - 1, RIGHT), f"where {piece['text']!r} ends")
 
 
 class LowestLight(ScreenCase):

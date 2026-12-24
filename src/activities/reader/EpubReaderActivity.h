@@ -6,6 +6,7 @@
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
 #include <HalMemory.h>
+#include <LampSaves.h>
 
 #include <atomic>
 #include <memory>
@@ -146,6 +147,11 @@ class EpubReaderActivity final : public ReaderActivity {
   bool sheetHasChapters() const;
   static bool hasDictionary();
   void sayOverPage(const char* message);
+  void sayIfNotSaved(bool room);
+  void clippingMessageShown();
+  lamplight::saves::Notice saveNotice;
+  uint32_t saveNoticePage = 0;              // spine and page that it is shown over. Render task only.
+  unsigned long clippingMessageSeen = 0UL;  // the clippingMessageTime of the message that is on the glass
   std::string pageText() const;
   int textRowAt(int row) const;
   int tocEntryAt(int place) const;

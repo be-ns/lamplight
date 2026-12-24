@@ -4,6 +4,7 @@
 
 #include <HalMemory.h>
 #include <HalStorage.h>
+#include <LampSaves.h>
 #include <Logging.h>
 #include <esp_heap_caps.h>
 
@@ -70,16 +71,16 @@ bool writeJson(const char* path, const JsonDocument& doc) {
   const std::string temp = std::string(path) + ".tmp";
   {
     HalFile file;
-    if (!Storage.openFileForWrite("LAMP", temp, file)) return false;
+    if (!Storage.openFileForWrite("LAMP", temp, file)) return saves::report(false);
     if (file.write(bytes.get(), size) != size) {
       LOG_ERR("LAMP", "Short write: %s", temp.c_str());
-      return false;
+      return saves::report(false);
     }
     file.flush();
   }
-  if (Storage.replaceFile(temp.c_str(), path)) return true;
+  if (Storage.replaceFile(temp.c_str(), path)) return saves::report(true);
   LOG_ERR("LAMP", "Could not replace %s", path);
-  return false;
+  return saves::report(false);
 }
 
 void setAside(const char* path) {

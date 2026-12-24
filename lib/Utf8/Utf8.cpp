@@ -1,6 +1,8 @@
 #include "Utf8.h"
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 
 #include "Utf8ComposeTable.h"
 
@@ -37,6 +39,18 @@ uint32_t utf8DecomposedBase(const uint32_t cp) {
     if (e.composed == cp) return e.base;
   }
   return 0;
+}
+
+bool utf8DecomposePair(const uint32_t cp, uint32_t& base, uint32_t& mark) {
+  if (cp < 0x00C0) return false;
+  // The first entry is the canonical one: U+0340 and U+0341 sort after the marks they stand for.
+  const auto* const end = std::end(kUtf8ComposeTable);
+  const auto* const found =
+      std::find_if(std::begin(kUtf8ComposeTable), end, [cp](const Utf8ComposeEntry& e) { return e.composed == cp; });
+  if (found == end) return false;
+  base = found->base;
+  mark = found->mark;
+  return true;
 }
 
 std::string utf8ComposeNfc(const std::string& in, bool (*onAbsorbed)(uint32_t, void*), void* context) {

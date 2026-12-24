@@ -132,3 +132,48 @@ TEST(TotalFit, LongParagraphsKeepTheRules) {
     }
   }
 }
+
+TEST(TotalFit, AGapGivesUpWholePixelsDownToNineTenths) {
+  EXPECT_EQ(totalfit::tightGap(5), 5);  // 4.5 is not a pixel; 4 would be too narrow
+  EXPECT_EQ(totalfit::tightGap(6), 5);
+  EXPECT_EQ(totalfit::tightGap(7), 6);
+  EXPECT_EQ(totalfit::tightGap(8), 7);
+  EXPECT_EQ(totalfit::tightGap(10), 9);
+  for (int gap = 1; gap < 40; ++gap) {
+    EXPECT_LE(totalfit::tightGap(gap), gap);
+    EXPECT_GE(totalfit::tightGap(gap) * 10 + 5, gap * 9) << gap;
+  }
+}
+
+TEST(TotalFit, OnlyTheGapsThatMayShrinkTakeUpALongLine) {
+  const totalfit::Give give{3.5f, 1.0f, 0.0f, false};
+  // Three pixels too long, with four gaps.
+  EXPECT_LT(totalfit::lineCost(427, 424, 4, give, false, false), totalfit::IMPOSSIBLE);
+  EXPECT_LT(totalfit::lineCost(427, 424, 4, give, false, false, 1), totalfit::IMPOSSIBLE);
+  EXPECT_EQ(totalfit::lineCost(427, 424, 4, give, false, false, 2), totalfit::IMPOSSIBLE);
+  // The fewer gaps share the squeeze, the worse the line.
+  EXPECT_GT(totalfit::lineCost(427, 424, 4, give, false, false, 1),
+            totalfit::lineCost(427, 424, 4, give, false, false));
+  // Nothing changes for a line that fits.
+  EXPECT_EQ(totalfit::lineCost(420, 424, 4, give, false, false, 4),
+            totalfit::lineCost(420, 424, 4, give, false, false));
+  // A line with no gap that can shrink must fit as it is.
+  EXPECT_EQ(totalfit::lineCost(425, 424, 2, give, false, false, 2), totalfit::IMPOSSIBLE);
+  EXPECT_LT(totalfit::lineCost(424, 424, 2, give, false, false, 2), totalfit::IMPOSSIBLE);
+}
+
+// Two ways to set three words of 140 px and one of 20: all four on a line that is two pixels too
+// long, or the last word alone below.
+TEST(TotalFit, ALineIsNotSqueezedAtGapsThatMustKeepTheirWidth) {
+  const totalfit::Give give{3.5f, 1.0f, 0.0f, false};
+  const auto breaks = [](const int16_t rigid) {
+    std::vector<totalfit::Break> list;
+    list.push_back({0, 0, 0, 0, 0, 0, 0, 0, false, false});
+    list.push_back({3, 0, 434, 441, 2, 3, 0, 0, false, false, false, 0, rigid});
+    list.push_back({4, 0, 461, 461, 3, 3, 0, 0, false, false, false, 0, rigid});
+    return list;
+  };
+  EXPECT_EQ(totalfit::choose(breaks(0), {459, 459}, give), (std::vector<uint16_t>{2}));
+  EXPECT_EQ(totalfit::choose(breaks(1), {459, 459}, give), (std::vector<uint16_t>{2}));
+  EXPECT_EQ(totalfit::choose(breaks(2), {459, 459}, give), (std::vector<uint16_t>{1, 2}));
+}

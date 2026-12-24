@@ -153,6 +153,12 @@ class ParsedText {
   bool evenLines = false;    // this layout's breaks came from computeTotalFitBreaks()
   bool plainBreaks = false;  // out of memory: the rest of the paragraph uses the ordinary breaker
   uint8_t hyphensAbove = 0;  // hyphenated lines in a row, just above the text still to be set
+  // Of each word of this layout: its drawn width less the width the font gives it, in sixteenths
+  // of a pixel. Empty outside Lamplight's page.
+  std::vector<int8_t> wordDrift;
+  int gapGive() const;                      // pixels that a gap gives up when its line is squeezed
+  int airAfter(size_t wordIndex) const;     // pixels that the gap after this word is widened by
+  bool rigidAfter(size_t wordIndex) const;  // the gap after this word is not squeezed
   // What invisible characters at the end of the last word say about the start of the next one.
   enum class Seam : uint8_t { Plain, Joined, Breakable };
   Seam seamAhead = Seam::Plain;

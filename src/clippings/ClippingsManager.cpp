@@ -10,6 +10,10 @@
 #include <cstdio>
 #include <ctime>
 
+#if LAMPLIGHT
+#include <LampSaves.h>
+#endif
+
 namespace {
 constexpr const char* WEEKDAY_NAMES[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
 constexpr const char* MONTH_NAMES[] = {"January", "February", "March",     "April",   "May",      "June",
@@ -37,6 +41,9 @@ bool ClippingsManager::saveClipping(const std::string& bookTitle, const std::str
   HalFile file = Storage.open(CLIPPINGS_PATH, O_RDWR | O_CREAT | O_AT_END);
   if (!file) {
     LOG_ERR("CLIP", "Failed to open %s for append", CLIPPINGS_PATH);
+#if LAMPLIGHT
+    lamplight::saves::report(false);
+#endif
     return false;
   }
   const size_t originalSize = file.fileSize();
@@ -71,6 +78,9 @@ bool ClippingsManager::saveClipping(const std::string& bookTitle, const std::str
   const bool ok = file.write(buffer.data(), buffer.size()) == buffer.size();
   const bool rolledBack = ok || file.truncate(originalSize);
   file.flush();
+#if LAMPLIGHT
+  lamplight::saves::report(ok);
+#endif
 
   if (!ok) {
     if (!rolledBack) LOG_ERR("CLIP", "Failed to roll back partial write to %s", CLIPPINGS_PATH);

@@ -2,7 +2,7 @@
 
 Screen: Light sheet  
 Level: Major  
-State: open
+State: fixed
 
 ## Steps
 
@@ -28,3 +28,7 @@ Test: `test_t05_actions.Light.test_warmth_while_the_light_is_off` in `test/lamps
 ## Where to look
 
 `LightState::setByHand` returns early when the light step is 0 and drops the warmth with it.
+
+## Fixed
+
+A warmth moved on the sheet while the light is off is kept for later (`LightState::setByHand(LightOutput)`, which uses `chooseForLater`). The light stays off, the value and the knob move, and `light.json` is saved.

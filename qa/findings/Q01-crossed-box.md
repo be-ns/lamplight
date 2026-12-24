@@ -2,7 +2,7 @@
 
 Screen: Reader page  
 Level: Major  
-State: open
+State: fixed
 
 ## Steps
 
@@ -26,3 +26,9 @@ Test: `test_t06_text.Books.test_a_word_joiner_is_not_drawn` in `test/lampsim`.
 ## Where to look
 
 `lib/Epub/Epub/parsers/VisibleTextUtils.h` skips U+FEFF, not U+2060. The hyphenation patterns and the word breaks must still see the place, because a line can't break at a word joiner.
+
+## Fix
+
+Characters without a shape draw nothing in every font and still steer the lines (the word joiner since the screens were merged; now the unseen signs of mathematics, all variation selectors and tags too). A sign that a font lacks is written with characters it has, from a short table in `lib/EpdFont/LampStandIn.cpp`: a hyphen for U+2011, °C for U+2103, small figures and a fraction slash for a sixth. A letter with a mark falls back to the letter, with the mark when the font has it: U+1E34 and U+1E35 are K and k with the line below. U+0251 is drawn as the Greek alpha. Measuring and drawing read the same changed text, so lines keep their width.
+
+What stays a box: Chinese and Japanese signs, emoji, and symbols such as stars and box drawings. No font on the reader has them. The box is the font's sign for a letter it lacks, and it tells the truth. `prove.py` now lists the letters that were drawn as a box (`boxes`); its rule "letters" still asks the font file, so it also names letters that the reader writes with others.

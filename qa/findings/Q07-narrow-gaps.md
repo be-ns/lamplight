@@ -2,7 +2,7 @@
 
 Screen: Reader page  
 Level: Minor  
-State: open
+State: fixed
 
 ## Steps
 
@@ -25,3 +25,7 @@ Test: `test_t06_text.Books.test_no_narrow_gap` in `test/lampsim`.
 ## Where to look
 
 The space of the font is 6.09 px. The line breaker may shrink it by a tenth (`totalfit::justified`), and then the start of the next word is rounded to a whole pixel.
+
+## Fixed by
+
+A squeezed gap now gives up whole pixels, 7 to 6 at 15 pt, and the gap after a word that is drawn narrower than the font says is not squeezed (`ParsedText::rigidAfter`, `totalfit::tightGap`). The 5 px were 6 px on the glass, after a word whose letters were set a pixel short; the proof counts from where the word truly ends, and so does the reader now.

@@ -366,6 +366,68 @@ class Light(ActionCase):
         run = self.run_script(sheet + "tap 450 272\n" + LOOK("after") + "tap 240 194\n" + LOOK("on") + SAVED)
         self.assertEqual(run.lamplight("light")["warmth"], 100)
 
+    OFF = {"frontlightOn": 0, "frontlightBrightness": 50, "frontlightWarmth": 60}  # step 12 for later
+
+    def assertNoLight(self, run, first, last):
+        lit = [e for e in run.between(first, last, "light") if e["cool"] + e["warm"] > 0]
+        self.assertEqual(lit, [], "the light came on")
+
+    @staticmethod
+    def value(run, shot, baseline):
+        """What the sheet says at the right end of a label line: the newest of what was drawn there."""
+        return [word["text"] for word in run.text(shot) if word["baseline"] == baseline and word["x"] > 300][-1]
+
+    def test_the_light_stays_off_while_the_warmth_moves(self):
+        """A tap and a slide on the Warmth track: the value and the knob follow, the light stays off."""
+        self.settings(**self.OFF)
+        slide = "drag 440 272 160 272 600\n"
+        script = FIRST_PAGE + self.SHEET + "shot open\ntap 450 272\n" + LOOK("tapped") + slide + LOOK("slid")
+        run = self.run_script(script + SAVED + "shot saved\n")
+        self.assertNoLight(run, "open", "saved")
+        self.assertEqual(run.light()[2:], (0, 0))
+        for shot, value, knob in (("tapped", "10", 452), ("slid", "3", 155)):
+            self.assertEqual(self.value(run, shot, 238), value)
+            self.assertNode(run.shot(shot), knob, 272, 9)
+            self.assertEqual(self.value(run, shot, 160), "off")
+            self.assertNode(run.shot(shot), 28, 194, 9)
+        self.assertEqual(self.light(run), (False, False, 12, 30))
+
+    def test_warmth_chosen_while_off_is_there_after_sleep(self):
+        """It is in light.json when the reader wakes, and the light comes on in that color."""
+        self.settings(**self.OFF)
+        choose = self.SHEET + "tap 450 272\nidle\nwait 300\ntap 240 600\nidle\nwait 500\n"
+        script = FIRST_PAGE + "shot page\n" + choose + "sleep\nshot asleep\nwake\n" + LOOK("awake")
+        run = self.run_script(script + self.SHEET + LOOK("sheet") + "tap 240 194\n" + LOOK("on") + SAVED)
+        self.assertNoLight(run, "page", "sheet")
+        self.assertEqual(self.value(run, "sheet", 238), "10")
+        self.assertNode(run.shot("sheet"), 452, 272, 9)
+        self.assertEqual(run.light(), (25000, 10, 0, 9), "step 12, all of it warm")
+        self.assertEqual(self.light(run), (True, False, 12, 100))
+
+        asleep = self.run_script(FIRST_PAGE + choose + "sleep\n")
+        self.assertEqual(self.light(asleep), (False, False, 12, 100), "saved before it sleeps")
+
+    def test_night_after_warmth_chosen_while_off(self):
+        """Night has its own color, and goes back to a light that is off and keeps the chosen warmth."""
+        self.settings(**self.OFF)
+        choose = self.SHEET + "tap 28 272\nidle\nwait 300\ntap 240 600\nidle\nwait 500\n"
+        night = "home\n" + LOOK("night") + "home\n" + LOOK("back")
+        run = self.run_script(FIRST_PAGE + choose + night + SAVED)
+        self.assertEqual(run.light("night"), self.FLOOR)
+        self.assertEqual(run.light()[2:], (0, 0))
+        self.assertEqual(self.light(run), (False, False, 12, 0))
+
+    def test_edges_of_the_page_while_the_light_is_off(self):
+        """Nothing on the page would show the change, so a slide on an edge changes nothing."""
+        self.settings(**self.OFF)
+        up = "drag {0} 600 {0} 300 600\nidle\nwait 1500\n".format
+        run = self.run_script(FIRST_PAGE + "shot page\n" + up(472) + up(8) + SAVED + "shot after\n")
+        self.assertNoLight(run, "page", "after")
+        if run.wrote(".crosspoint/lamplight/light.json"):
+            self.assertEqual(self.light(run), (False, False, 12, 60))
+        saved = run.json(".crosspoint/settings.json")
+        self.assertEqual({key: saved[key] for key in self.OFF}, self.OFF)
+
 
 class Ways(ActionCase):
     """Home is never more than one action away, and a swipe to the right goes back."""

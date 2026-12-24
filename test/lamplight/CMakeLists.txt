@@ -1,4 +1,4 @@
-add_executable(LampLightTest FinishTest.cpp TitleStackTest.cpp FolioTest.cpp FontFileTest.cpp LampLightTest.cpp MarginaliaTest.cpp ReaderSheetTest.cpp ShelfTest.cpp TitleLinesTest.cpp TotalFitTest.cpp)
+add_executable(LampLightTest FinishTest.cpp TitleStackTest.cpp FolioTest.cpp FontFileTest.cpp LampLightTest.cpp MarginaliaTest.cpp ReaderSheetTest.cpp SavesTest.cpp ShelfTest.cpp TitleLinesTest.cpp TotalFitTest.cpp)
 
 target_compile_definitions(LampLightTest PRIVATE FONT_DIR="${REPO_ROOT}/lib/EpdFont/builtinFonts/source" LAMPLIGHT=1)
 target_include_directories(LampLightTest PRIVATE ../../src ../../lib ../../lib/Epub)
@@ -35,6 +35,7 @@ target_include_directories(LampShelfTest PRIVATE
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/LibraryIndex
   ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/Serialization
   ${REPO_ROOT}/lib/Utf8
 )
 target_include_directories(LampShelfTest SYSTEM PRIVATE ${arduinojson_SOURCE_DIR}/src)
@@ -126,6 +127,8 @@ endforeach()
 add_executable(InvisibleGlyphTest
   InvisibleGlyphTest.cpp
   ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
+  ${REPO_ROOT}/lib/EpdFont/LampStandIn.cpp
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 target_compile_definitions(InvisibleGlyphTest PRIVATE LAMPLIGHT=1)
@@ -137,6 +140,23 @@ target_include_directories(InvisibleGlyphTest PRIVATE
 target_link_libraries(InvisibleGlyphTest PRIVATE crosspoint_test_common GTest::gtest_main)
 
 gtest_discover_tests(InvisibleGlyphTest)
+
+# What is drawn for a character that the font lacks.
+add_executable(StandInTest
+  StandInTest.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFont.cpp
+  ${REPO_ROOT}/lib/EpdFont/EpdFontFamily.cpp
+  ${REPO_ROOT}/lib/EpdFont/LampStandIn.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+)
+target_compile_definitions(StandInTest PRIVATE LAMPLIGHT=1)
+target_include_directories(StandInTest PRIVATE
+  ${REPO_ROOT}/lib/EpdFont
+  ${REPO_ROOT}/lib/Epub
+  ${REPO_ROOT}/lib/Utf8
+)
+target_link_libraries(StandInTest PRIVATE crosspoint_test_common GTest::gtest_main)
+gtest_discover_tests(StandInTest)
 
 # One of CrossPoint's own suites again, in a Lamplight build.
 function(crosspoint_suite name target dir)

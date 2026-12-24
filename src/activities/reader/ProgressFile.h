@@ -7,6 +7,10 @@
 #include <cstdint>
 #include <string>
 
+#if LAMPLIGHT
+#include <LampSaves.h>
+#endif
+
 namespace ProgressFile {
 
 // Writes `len` bytes of reader progress to `<cachePath>/progress.bin` without
@@ -29,7 +33,7 @@ namespace ProgressFile {
 // fail at the FAT level, in which case recovery still requires fsck on a host.
 //
 // Returns true only if the new progress.bin is fully in place.
-inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_t len) {
+inline bool writeUnreported(const std::string& cachePath, const uint8_t* data, size_t len) {
   const std::string finalPath = cachePath + "/progress.bin";
   const std::string tmpPath = cachePath + "/progress.bin.tmp";
 
@@ -59,6 +63,14 @@ inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_
     return false;
   }
   return true;
+}
+
+inline bool writeAtomic(const std::string& cachePath, const uint8_t* data, size_t len) {
+  const bool written = writeUnreported(cachePath, data, len);
+#if LAMPLIGHT
+  lamplight::saves::report(written);
+#endif
+  return written;
 }
 
 }  // namespace ProgressFile

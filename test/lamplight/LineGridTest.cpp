@@ -705,6 +705,312 @@ TEST_F(CaptionTest, PlainTextLeavesThePictureWhereItIs) {
   EXPECT_EQ(pages[0]->elements.back()->getTag(), TAG_PageImage);
 }
 
+// A paragraph with a drop cap of three lines, with filler lines and other blocks above it.
+class DropCapPagesTest : public LineGridTest {
+ protected:
+  static constexpr const char* SHEET =
+      "p.cap::first-letter { initial-letter: 3; } h2 { font-size: 0.67em; margin: 1.3em 0 0 0; } "
+      ".big { font-size: 2em; }";
+  static constexpr int PAGE_LINES = 20;
+  static constexpr int CAP_LINES = 3;
+
+  struct Placed {
+    int page;
+    int y;
+  };
+  Placed cap{-1, 0};
+  Placed heading{-1, 0};
+  Placed picture{-1, 0};
+  std::vector<Placed> text;  // the lines of the paragraph
+  size_t caps = 0;
+  size_t fillerLines = 0;
+
+  static std::string filler(const int count) {
+    std::string body;
+    for (int i = 0; i < count; ++i) body += "<p>Line.</p>";
+    return body;
+  }
+  static std::string capParagraph(const int wordCount, const std::string& inside = "") {
+    std::string body = "<p class='cap'>";
+    for (int i = 0; i < wordCount; ++i) body += i == 6 ? inside + "drop " : "drop ";
+    return body + "</p>";
+  }
+
+  void layOutAndFind(const std::string& body) {
+    pages.clear();
+    layOut(body, SHEET);
+    cap = heading = picture = {-1, 0};
+    text.clear();
+    caps = fillerLines = 0;
+    for (size_t page = 0; page < pages.size(); ++page) {
+      for (const auto& element : pages[page]->elements) {
+        const Placed here{static_cast<int>(page), element->yPos};
+        if (element->getTag() == TAG_PageDropCap) {
+          cap = here;
+          ++caps;
+        } else if (element->getTag() == TAG_PageImage) {
+          picture = here;
+        }
+        if (element->getTag() != TAG_PageLine) continue;
+        const std::string word = static_cast<const PageLine&>(*element).getBlock()->wordText(0);
+        if (word == "rop" || word == "drop") text.push_back(here);
+        if (word == "Heading" || word == "HEADING") heading = here;
+        fillerLines += word == "Line.";
+      }
+    }
+  }
+
+  size_t linesOnPage(const int page) const {
+    return static_cast<size_t>(
+        std::count_if(text.begin(), text.end(), [page](const Placed& line) { return line.page == page; }));
+  }
+
+  // The rules of Q09, whatever stands above the paragraph.
+  void expectTheRules() const {
+    ASSERT_EQ(caps, 1u);
+    ASSERT_FALSE(text.empty());
+    EXPECT_EQ((cap.y - BODY_ASCENDER) % STEP, 0) << "the letter's baseline";
+    // The letter and the lines beside it.
+    for (size_t i = 0; i < std::min<size_t>(CAP_LINES, text.size()); ++i) {
+      EXPECT_EQ(text[i].page, cap.page) << "line " << i << " left its letter";
+    }
+    const int capTop = cap.y - BODY_ASCENDER - (CAP_LINES - 1) * STEP;
+    EXPECT_LE(capTop + CAP_LINES * STEP, PAGE_LINES * STEP) << "the letter reaches below the page";
+    for (size_t i = 0; i < text.size(); ++i) {
+      if (text[i].page == cap.page) {
+        EXPECT_GE(text[i].y, capTop + static_cast<int>(i) * STEP) << "line " << i;
+      }
+    }
+    // No line alone on either page.
+    if (text.size() >= 2 && text.front().page != text.back().page) {
+      EXPECT_GE(linesOnPage(text.front().page), 2u) << "the first line is alone";
+      EXPECT_GE(linesOnPage(text.back().page), 2u) << "the last line is alone";
+    }
+    for (size_t i = 1; i < text.size(); ++i) {
+      EXPECT_TRUE(text[i].page == text[i - 1].page ? text[i].y >= text[i - 1].y + STEP
+                                                   : text[i].page == text[i - 1].page + 1)
+          << "line " << i << " is out of order";
+    }
+    expectSharedBaselines();
+  }
+
+  // How many lines of `total` each page gets, the first with room for `room`.
+  static std::vector<size_t> expectedPages(size_t total, size_t room) {
+    std::vector<size_t> shares;
+    while (total > 0) {
+      const size_t here = total <= room ? total : total == room + 1 ? room - 1 : room;
+      shares.push_back(here);
+      total -= here;
+      room = PAGE_LINES;
+    }
+    return shares;
+  }
+};
+
+// The breaks that the rules allow, for every place of the paragraph on the page and every length up to three pages.
+TEST_F(DropCapPagesTest, NoLineOfTheParagraphIsAloneAndTheLetterKeepsItsLines) {
+  int carriedOne = 0;
+  int movedWhole = 0;
+  int threePages = 0;
+  for (const int wordCount : {4, 9, 14, 20, 26, 31, 38, 45, 60, 90, 150, 200, 250, 300, 310, 320, 330}) {
+    size_t paragraph = 0;
+    for (int above = 0; above < PAGE_LINES; ++above) {
+      SCOPED_TRACE(std::to_string(wordCount) + " words below " + std::to_string(above) + " lines");
+      layOutAndFind(filler(above) + capParagraph(wordCount) + filler(3));
+      if (above == 0) paragraph = text.size();
+      ASSERT_EQ(text.size(), paragraph) << "a line was lost or added";
+      EXPECT_EQ(fillerLines, static_cast<size_t>(above + 3));
+      expectTheRules();
+
+      size_t room = PAGE_LINES - above;
+      const bool moves = room < CAP_LINES || (room == CAP_LINES && paragraph == CAP_LINES + 1);
+      if (moves) room = PAGE_LINES;
+      EXPECT_EQ(cap.page, moves ? 1 : 0);
+      EXPECT_EQ(cap.y, (moves ? 0 : above * STEP) + (CAP_LINES - 1) * STEP + BODY_ASCENDER);
+      const auto shares = expectedPages(paragraph, room);
+      for (size_t i = 0; i < shares.size(); ++i) {
+        EXPECT_EQ(linesOnPage(cap.page + static_cast<int>(i)), shares[i]) << "page " << i << " of the paragraph";
+      }
+      carriedOne += !moves && paragraph == room + 1;
+      movedWhole += moves && room == PAGE_LINES && above == PAGE_LINES - CAP_LINES;
+      threePages += shares.size() == 3 && shares[1] == PAGE_LINES - 1;
+    }
+  }
+  EXPECT_GT(carriedOne, 3) << "no paragraph was one line longer than its page";
+  EXPECT_GT(movedWhole, 0) << "no paragraph was its letter's lines and one more at the foot of a page";
+  EXPECT_GT(threePages, 0) << "no paragraph gave a line of its second page to the third";
+}
+
+// Three lines beside the letter fit at the foot of the page and the fourth, the last, does not. The lines beside
+// the letter can't leave it, so the whole paragraph opens the next page and this one ends three lines early.
+TEST_F(DropCapPagesTest, LetterLinesAndOneMoreGoToTheNextPageTogether) {
+  int wordCount = 4;
+  do {
+    layOutAndFind(capParagraph(++wordCount));
+  } while (text.size() < CAP_LINES + 1);
+  ASSERT_EQ(text.size(), CAP_LINES + 1u);
+
+  layOutAndFind(filler(PAGE_LINES - CAP_LINES) + capParagraph(wordCount) + "<p>after</p>");
+  expectTheRules();
+  ASSERT_EQ(pages.size(), 2u);
+  EXPECT_EQ(pages[0]->elements.size(), static_cast<size_t>(PAGE_LINES - CAP_LINES));
+  ASSERT_EQ(pages[1]->elements.size(), CAP_LINES + 3u);
+  EXPECT_EQ(pages[1]->elements[0]->getTag(), TAG_PageDropCap);
+  EXPECT_EQ(cap.y, (CAP_LINES - 1) * STEP + BODY_ASCENDER);
+  for (size_t i = 0; i < text.size(); ++i) {
+    EXPECT_EQ(text[i].page, 1);
+    EXPECT_EQ(text[i].y, static_cast<int>(i) * STEP);
+  }
+  EXPECT_EQ(pages[1]->elements.back()->yPos, (CAP_LINES + 1) * STEP) << "the next paragraph follows";
+
+  // One line more above, and the paragraph has room for all its lines.
+  layOutAndFind(filler(PAGE_LINES - CAP_LINES - 1) + capParagraph(wordCount));
+  expectTheRules();
+  EXPECT_EQ(pages.size(), 1u);
+}
+
+// A heading stays with the paragraph when the paragraph goes, and never ends a page.
+TEST_F(DropCapPagesTest, HeadingGoesWithTheLetterAndItsLines) {
+  int together = 0;
+  for (const int wordCount : {4, 9, 14, 20, 26, 31, 38, 45, 60, 90, 330}) {
+    size_t paragraph = 0;
+    for (int above = 1; above < PAGE_LINES; ++above) {
+      SCOPED_TRACE(std::to_string(wordCount) + " words below a heading and " + std::to_string(above) + " lines");
+      layOutAndFind(filler(above) + "<h2>Heading</h2>" + capParagraph(wordCount) + filler(3));
+      if (above == 1) paragraph = text.size();
+      ASSERT_EQ(text.size(), paragraph);
+      EXPECT_EQ(fillerLines, static_cast<size_t>(above + 3));
+      expectTheRules();
+      ASSERT_GE(heading.page, 0);
+      EXPECT_EQ(heading.page, cap.page) << "the heading is not on the page of its text";
+      EXPECT_EQ(text[0].y - heading.y, STEP - (BODY_ASCENDER - SMALL_ASCENDER)) << "right above the first line";
+      // An empty line and the heading stand between the lines above and the paragraph.
+      const int room = PAGE_LINES - above - 2;
+      const bool moves = room < CAP_LINES || (room == CAP_LINES && paragraph == CAP_LINES + 1);
+      EXPECT_EQ(cap.page, moves ? 1 : 0);
+      if (moves) {
+        EXPECT_EQ(heading.y, BODY_ASCENDER - SMALL_ASCENDER);
+        EXPECT_EQ(pages[0]->elements.size(), static_cast<size_t>(above));
+      }
+      together += moves && room == CAP_LINES;
+    }
+  }
+  EXPECT_GT(together, 0) << "no heading had to go along";
+}
+
+// Seven lines can't go to the next page together. The heading then keeps the letter and its lines, and the last
+// line stands alone: a heading at the foot of a page without its text would be worse.
+TEST_F(DropCapPagesTest, HeadingTooLongToMoveKeepsItsText) {
+  int wordCount = 4;
+  do {
+    layOutAndFind(capParagraph(++wordCount));
+  } while (text.size() < CAP_LINES + 1);
+  std::string title;
+  for (int i = 0; i < 40; ++i) title += "Heading ";
+  int stayed = 0;
+  for (int above = 1; above < PAGE_LINES; ++above) {
+    SCOPED_TRACE(above);
+    layOutAndFind(filler(above) + "<h2>" + title + "</h2>" + capParagraph(wordCount) + filler(3));
+    ASSERT_EQ(caps, 1u);
+    ASSERT_EQ(text.size(), CAP_LINES + 1u);
+    size_t headingLines = 0;
+    int lastHeadingPage = -1;
+    for (size_t page = 0; page < pages.size(); ++page) {
+      for (const auto& element : pages[page]->elements) {
+        if (element->getTag() != TAG_PageLine) continue;
+        const std::string word = static_cast<const PageLine&>(*element).getBlock()->wordText(0);
+        if (word != "Heading" && word != "HEADING") continue;
+        ++headingLines;
+        lastHeadingPage = static_cast<int>(page);
+      }
+    }
+    ASSERT_GE(headingLines, 4u) << "the heading is too short for this test";
+    EXPECT_EQ(lastHeadingPage, cap.page) << "the heading ends a page";
+    for (size_t i = 0; i < CAP_LINES; ++i) EXPECT_EQ(text[i].page, cap.page) << "line " << i << " left its letter";
+    EXPECT_EQ(fillerLines, static_cast<size_t>(above + 3));
+    expectSharedBaselines();
+    stayed += text.back().page != cap.page;
+  }
+  EXPECT_EQ(stayed, 1) << "one place on the page leaves room for the lines beside the letter only";
+}
+
+TEST_F(DropCapPagesTest, PictureAboveStaysWhereItIs) {
+  epub = std::make_shared<Epub>();
+  epub->imageBytes = {'G', 'I', 'F', '8', '9', 'a', 100, 0, 44, 1};
+  int nextPage = 0;
+  int samePage = 0;
+  for (const int wordCount : {9, 20, 26, 31, 38, 45, 60, 90, 150, 330}) {
+    for (int above = 0; above <= 12; ++above) {
+      SCOPED_TRACE(std::to_string(wordCount) + " words below a picture and " + std::to_string(above) + " lines");
+      Epub::enableGifProbeForTest = true;
+      layOutAndFind(filler(above) + "<div><img src='a.gif'/></div>" + capParagraph(wordCount) + filler(3));
+      Epub::enableGifProbeForTest = false;
+      EXPECT_EQ(fillerLines, static_cast<size_t>(above + 3));
+      expectTheRules();
+      ASSERT_GE(picture.page, 0);
+      EXPECT_EQ(picture.page, above <= 11 ? 0 : 1) << "the picture moved";
+      EXPECT_GE(cap.page, picture.page);
+      if (cap.page == picture.page) {
+        EXPECT_GE(text[0].y, picture.y + 300);
+      } else {
+        EXPECT_EQ(text[0].y, 0);
+        EXPECT_EQ(pages[picture.page]->elements.back()->getTag(), TAG_PageImage);
+      }
+      nextPage += cap.page > picture.page;
+      samePage += cap.page == picture.page;
+    }
+  }
+  EXPECT_GT(nextPage, 0);
+  EXPECT_GT(samePage, 0);
+}
+
+// A larger word in the second line needs more room than three lines. The letter then goes with all of its lines.
+TEST_F(DropCapPagesTest, LinesThatGrowTakeTheirLetterAlong) {
+  int moved = 0;
+  for (const int wordCount : {20, 26, 45, 90}) {
+    size_t paragraph = 0;
+    for (int above = 10; above < PAGE_LINES; ++above) {
+      SCOPED_TRACE(std::to_string(wordCount) + " words below " + std::to_string(above) + " lines");
+      layOutAndFind(filler(above) + capParagraph(wordCount, "<span class='big'>drop</span> ") + filler(3));
+      if (above == 10) paragraph = text.size();
+      ASSERT_EQ(text.size(), paragraph) << "a line was lost or added";
+      ASSERT_EQ(caps, 1u);
+      EXPECT_EQ((cap.y - BODY_ASCENDER) % STEP, 0) << "the letter's baseline";
+      for (size_t i = 0; i < std::min<size_t>(CAP_LINES, text.size()); ++i) {
+        EXPECT_EQ(text[i].page, cap.page) << "line " << i << " left its letter";
+      }
+      if (text.size() >= 2 && text.front().page != text.back().page) {
+        EXPECT_GE(linesOnPage(text.front().page), 2u);
+        EXPECT_GE(linesOnPage(text.back().page), 2u);
+      }
+      EXPECT_EQ(fillerLines, static_cast<size_t>(above + 3));
+      moved += cap.page == 1 && above <= PAGE_LINES - CAP_LINES;
+    }
+  }
+  EXPECT_GT(moved, 0) << "the larger word never took the room of the last line beside the letter";
+}
+
+// Safe mode keeps CrossPoint's page breaks: a paragraph with a drop cap gives no line to the next page.
+TEST_F(DropCapPagesTest, SafeModeBreaksAsCrossPointDoes) {
+  int wordCount = 4;
+  do {
+    layOutAndFind(capParagraph(++wordCount));
+  } while (text.size() < CAP_LINES + 1);
+  lamplight::layoutOn = false;
+  layOutAndFind(capParagraph(wordCount));
+  const size_t paragraph = text.size();
+  const int step = text.at(1).y - text.at(0).y;
+  const int roomFor = (VIEWPORT_HEIGHT - BODY_HEIGHT) / step + 1;
+  // The lines beside the letter end the page, and one more line follows.
+  layOutAndFind(filler(roomFor - CAP_LINES) + capParagraph(wordCount));
+  lamplight::layoutOn = true;
+  ASSERT_EQ(text.size(), paragraph);
+  ASSERT_EQ(caps, 1u);
+  EXPECT_EQ(cap.page, 0);
+  EXPECT_EQ(text[CAP_LINES - 1].page, 0);
+  EXPECT_EQ(text.back().page, 1);
+}
+
 TEST_F(LineGridTest, SafeModeLeavesTheGrid) {
   lamplight::layoutOn = false;
   layOut("<p>One.</p><h2>Heading</h2><p>Two.</p>", "h2 { font-size: 0.67em; margin: 1.3em 0 0 0; }");

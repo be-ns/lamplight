@@ -185,10 +185,12 @@ class ChapterHtmlSlimParser {
   int narrowestJustifiedFont = 0;  // ParsedText::narrowestJustified() of the font measured last
   int narrowestJustified = 0;
   bool textInChapter = false;  // body text stands above, since the chapter began
+  uint8_t dropCapSpan = 0;     // lines beside the drop cap of this paragraph, while the letter is on this page
+  bool takesDropCap(size_t paragraphLines) const;
 #endif
   size_t linesToCarry(size_t& paragraphLines) const;
   size_t keepWithNextCarry() const;
-  bool canCarry(size_t carry) const;
+  bool canCarry(size_t carry, bool withDropCap = false) const;
   void breakPageCarryingLines(size_t carry, size_t paragraphLines, uint32_t visibleOffset,
                               std::unique_ptr<PageElement> picture = nullptr);
 #if LAMPLIGHT

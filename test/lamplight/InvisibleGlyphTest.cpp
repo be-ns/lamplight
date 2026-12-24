@@ -60,6 +60,22 @@ TEST(InvisibleGlyphs, NoFontDrawsThem) {
   expectNothing(EpdFont(&notosans_14_regular), "built-in");
 }
 
+// The unseen signs of mathematics (a built-in font has wide blanks for them), the other
+// selectors of a variant, and tags.
+TEST(InvisibleGlyphs, NorTheRarerOnes) {
+  const CardFont card;
+  const EpdFont fonts[] = {EpdFont(&card.data), EpdFont(&notosans_14_regular)};
+  for (const EpdFont& font : fonts) {
+    for (const uint32_t cp :
+         {0x2061u, 0x2062u, 0x2063u, 0x2064u, 0x206Au, 0x206Fu, 0xFE00u, 0xE0001u, 0xE007Fu, 0xE0100u}) {
+      const EpdGlyph glyph = glyphOf(font, cp);
+      EXPECT_EQ(glyph.width, 0) << std::hex << cp;
+      EXPECT_EQ(glyph.advanceX, 0) << std::hex << cp;
+      EXPECT_TRUE(font.hasCodepoint(cp)) << std::hex << cp;
+    }
+  }
+}
+
 TEST(InvisibleGlyphs, NoBreakCharactersLookLikeTheOrdinaryOnes) {
   const CardFont card;
   const EpdFont font(&card.data);

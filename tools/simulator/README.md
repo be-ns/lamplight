@@ -70,7 +70,7 @@ While the device sleeps, touches and keys other than Power are logged as `ignore
 
 **Screenshots** show the glass, not the frame buffer: 480x800, 8-bit gray, with the refreshes that finished so far, including gray passes and inversion. A shot during a refresh shows the image before it. Image grays are 0, 89, 204 and 255, the values the driver aims for. The one gray of antialiased text is drawn as 128, which is a guess.
 
-**NAME.text.jsonl** lists the text of the last finished refresh, one object a line in the order it was drawn: `x` and `baseline` in screen pixels, `font` (the id the firmware passed), `style` (the bits of `EpdFontFamily::Style`, 1 is bold and 2 italic), `black` and `text`. `drawn_font` appears when another font stood in, `scale` (of 256) on drop caps. A book page has one line per word. The list starts anew when the firmware clears the frame, so text under a popup is still in it. Text turned sideways is not.
+**NAME.text.jsonl** lists the text of the last finished refresh, one object a line in the order it was drawn: `x` and `baseline` in screen pixels, `font` (the id the firmware passed), `style` (the bits of `EpdFontFamily::Style`, 1 is bold and 2 italic), `black` and `text`. `drawn_font` appears when another font stood in, `scale` (of 256) on drop caps, and `boxes` holds the characters of the text that the font has no glyph for and shows as its box for unknown characters. A book page has one line per word. The list starts anew when the firmware clears the frame, so text under a popup is still in it. Text turned sideways is not.
 
 **events.jsonl** has one object a line: `t` in milliseconds since the first power on, `boot`, `type` and more.
 

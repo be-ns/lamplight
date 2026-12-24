@@ -969,6 +969,9 @@ void EpubReaderActivity::loop() {
     showFontDamagedMessage = false;
     requestUpdate();
   }
+#if LAMPLIGHT
+  if (saveNotice.over(millis())) requestUpdate();
+#endif
 
   // The toolbar reader menu owns all input while shown, ahead of the automatic page turn
   // below: the More panel's rate popup switches automatic turning on and leaves the panel
@@ -1045,7 +1048,14 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  if (showClippingMessage && (millis() - clippingMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
+#if LAMPLIGHT
+  // Its time starts when it is on the glass. See clippingMessageShown().
+  const bool clippingMessageRead = !lamplight::enabled() || clippingMessageTime == clippingMessageSeen;
+#else
+  constexpr bool clippingMessageRead = true;
+#endif
+  if (showClippingMessage && clippingMessageRead &&
+      (millis() - clippingMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showClippingMessage = false;
     requestUpdate();
   }
@@ -1830,6 +1840,9 @@ void EpubReaderActivity::beginLoanTimeSync() {
 }
 
 void EpubReaderActivity::render(RenderLock&& lock) {
+#if LAMPLIGHT
+  saveNotice.frame();
+#endif
   if (loadFailurePopup.isActive()) {
     renderer.clearScreen();
     loadFailurePopup.processRender(renderer, mappedInput);
@@ -2295,7 +2308,16 @@ void EpubReaderActivity::renderBook() {
 
   if (showClippingMessage) {
     say(I18N.get(clippingMessage));
+#if LAMPLIGHT
+    if (lamplight::enabled()) clippingMessageShown();
+#endif
   }
+#if LAMPLIGHT
+  if (lamplight::enabled()) {
+    sayIfNotSaved(overlay == Overlay::None && !showBookmarkMessage && !showDictionaryMessage &&
+                  !showFontDamagedMessage && !showClippingMessage);
+  }
+#endif
 
   pageBufferStale = false;  // the page is back in the framebuffer
 

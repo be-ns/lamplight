@@ -542,6 +542,9 @@ void ChapterHtmlSlimParser::emitCurrentPage() {
   recentLineCount = 0;
   keepWithNextLines = 0;
   paragraphLinesOnPage = 0;
+#if LAMPLIGHT
+  dropCapSpan = 0;
+#endif
 }
 
 void ChapterHtmlSlimParser::noteContent(const int top, const int bottom) {
@@ -928,9 +931,15 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
   auto element =
       makeUniqueNoThrow<PageDropCap>(capFontId, static_cast<uint16_t>(scale256), capStyle, text, blockStyle.leftInset(),
                                      static_cast<int16_t>(top + (lines - 1) * lineHeight + ascender));
+#if LAMPLIGHT
+  const PageElement* const letter = element.get();
+#endif
   if (element) {
     currentPage->elements.push_back(std::move(element));
     noteContent(top, top + contentHeight);
+#if LAMPLIGHT
+    if (lamplight::layoutOn) dropCapSpan = lines;
+#endif
   } else {
     LOG_ERR("EHP", "OOM: PageDropCap");
   }
@@ -947,6 +956,15 @@ void ChapterHtmlSlimParser::layoutDropCapLines(
                                           emitLine, includeLastLine, characterSpacing, wordSpacingPercent, lines,
                                           &stopRequested);
   blockStyle.marginLeft = static_cast<int16_t>(blockStyle.marginLeft - capWidth);
+#if LAMPLIGHT
+  if (lamplight::layoutOn && letter) {
+    // A page break took the lines from the letter, or it went to the next page with them.
+    if (dropCapSpan == 0) return;
+    const int letterTop = letter->yPos - (lines - 1) * lineHeight - ascender;
+    currentPageNextY = static_cast<int16_t>(std::max<int>(currentPageNextY, letterTop + lines * lineHeight));
+    return;
+  }
+#endif
   currentPageNextY = static_cast<int16_t>(std::max(static_cast<int>(currentPageNextY), top + lines * lineHeight));
 }
 
@@ -3533,7 +3551,13 @@ int ChapterHtmlSlimParser::prepareBlockFont(ParsedText& text, const float scale)
 
 size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
   paragraphLines = 0;
-  if (layoutParagraph && !layoutParagraphHasDropCap) {
+#if LAMPLIGHT
+  // The lines below a drop cap break like any others.
+  const bool breaksAsText = lamplight::layoutOn || !layoutParagraphHasDropCap;
+#else
+  const bool breaksAsText = !layoutParagraphHasDropCap;
+#endif
+  if (layoutParagraph && breaksAsText) {
     if (paragraphLinesOnPage == 1) {
       paragraphLines = 1;  // the paragraph's first line would sit alone at the page bottom
     } else if (paragraphLinesOnPage >= 2 && layoutParagraph->linesAfterCurrentLine() == 0) {
@@ -3542,6 +3566,18 @@ size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
       paragraphLines = paragraphLinesOnPage >= 3 ? 1 : 2;
     }
   }
+#if LAMPLIGHT
+  // The next line belongs beside the letter too.
+  if (paragraphLinesOnPage < dropCapSpan) paragraphLines = paragraphLinesOnPage;
+  if (takesDropCap(paragraphLines)) {
+    // The lines beside a drop cap go with it and the heading, or all of them stay.
+    paragraphLines = paragraphLinesOnPage;
+    const size_t all = paragraphLines + keepWithNextLines;
+    if (canCarry(all, true)) return all;
+    paragraphLines = 0;
+    return 0;
+  }
+#endif
   // A heading moves too when none of what follows it would stay on this page.
   size_t carry = paragraphLines;
   if (keepWithNextLines > 0 && paragraphLines == paragraphLinesOnPage) carry += keepWithNextLines;
@@ -3553,11 +3589,30 @@ size_t ChapterHtmlSlimParser::linesToCarry(size_t& paragraphLines) const {
 
 size_t ChapterHtmlSlimParser::keepWithNextCarry() const { return canCarry(keepWithNextLines) ? keepWithNextLines : 0; }
 
+#if LAMPLIGHT
+// True when these last lines of the paragraph include one from beside its drop cap.
+bool ChapterHtmlSlimParser::takesDropCap(const size_t paragraphLines) const {
+  const size_t beside = std::min<size_t>(paragraphLinesOnPage, dropCapSpan);
+  return paragraphLines > 0 && paragraphLines + beside > paragraphLinesOnPage;
+}
+#endif
+
 // Only the page's trailing text lines move, and never everything on the page.
-bool ChapterHtmlSlimParser::canCarry(const size_t carry) const {
+bool ChapterHtmlSlimParser::canCarry(const size_t carry, [[maybe_unused]] const bool withDropCap) const {
   if (carry == 0) return true;
   if (!currentPage || carry > recentLineCount || carry > MAX_CARRIED_LINES) return false;
   const auto& elements = currentPage->elements;
+#if LAMPLIGHT
+  if (withDropCap) {
+    // The letter moves too. It stands above all of its paragraph's lines on the page.
+    if (carry < paragraphLinesOnPage || elements.size() <= carry + 1) return false;
+    for (size_t i = 0; i <= carry; ++i) {
+      const PageElementTag wanted = i == paragraphLinesOnPage ? TAG_PageDropCap : TAG_PageLine;
+      if (elements[elements.size() - 1 - i]->getTag() != wanted) return false;
+    }
+    return true;
+  }
+#endif
   if (elements.size() <= carry) return false;
   for (size_t i = 0; i < carry; ++i) {
     if (elements[elements.size() - 1 - i]->getTag() != TAG_PageLine) return false;
@@ -3628,10 +3683,23 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   std::vector<PageLink> carriedLinks;
   int16_t carriedTop = 0;
   int16_t carriedBottom = currentPageNextY;
+#if LAMPLIGHT
+  // A drop cap goes with the lines beside it. It stands on the page before them.
+  const bool withLetter =
+      paragraphLines == paragraphLinesOnPage && takesDropCap(paragraphLines) && canCarry(carry, true);
+  const uint8_t letterSpan = withLetter ? dropCapSpan : 0;
+  std::unique_ptr<PageElement> letter;
+#endif
   for (size_t i = 0; i < carry; ++i) {
     carried[carry - 1 - i] = std::move(currentPage->elements.back());
     currentPage->elements.pop_back();
     carriedOffsets[carry - 1 - i] = recentLineOffsets[recentLineCount - 1 - i];
+#if LAMPLIGHT
+    if (withLetter && i + 1 == paragraphLines) {
+      letter = std::move(currentPage->elements.back());
+      currentPage->elements.pop_back();
+    }
+#endif
   }
   if (carry > 0) {
     carriedTop = carried[0]->yPos;
@@ -3709,6 +3777,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
   };
   for (size_t i = 0; i < carry; ++i) {
     if (i == headingLines) placePicture();
+    if (letter && i == headingLines) above = nullptr;  // the letter stands between, as when it was laid out
     auto& line = static_cast<PageLine&>(*carried[i]);
     const TextBlock& block = *line.getBlock();
     lineTops[i] = lineTopOnPage(line);
@@ -3722,6 +3791,11 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     down[i] = top - lineTops[i];
     newEnd = top + lineSpace(block);
     line.yPos = static_cast<int16_t>(line.yPos + down[i]);
+    if (letter && i == headingLines) {
+      // Its top stays with the top of its first line.
+      letter->yPos = static_cast<int16_t>(letter->yPos + down[i]);
+      currentPage->elements.push_back(std::move(letter));
+    }
     above = &line;
     setCurrentPageVisibleOffset(carriedOffsets[i]);
     currentPage->elements.push_back(std::move(carried[i]));
@@ -3742,6 +3816,7 @@ void ChapterHtmlSlimParser::breakPageCarryingLines(const size_t carry, const siz
     while (line + 1 < carry && lineTops[line + 1] + GRID_NUDGE < link.y + link.height) ++line;
     currentPage->addLink(link.href, link.x, static_cast<int16_t>(link.y + down[line]), link.width, link.height);
   }
+  dropCapSpan = letterSpan;
 #else
   for (size_t i = 0; i < carry; ++i) {
     carried[i]->yPos = static_cast<int16_t>(carried[i]->yPos - carriedTop);
@@ -4032,6 +4107,7 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     layoutParagraphHasDropCap = false;
 #if LAMPLIGHT
     rubyInParagraph = false;
+    dropCapSpan = 0;
 #endif
   }
 

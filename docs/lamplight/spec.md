@@ -23,6 +23,7 @@ Not in scope: streaks, goals, percentages, statistics, ratings, notifications, t
 - Over-the-air checks answer "no update".
 - No commercial fonts. All ornaments are original.
 - Write data as temp file plus rename. A damaged file becomes `.bad` and defaults return.
+- A save that the card does not take is reported to `lamplight::saves`. The reader then says so once, over the foot of the screen, and again only after a save that worked.
 
 ## Objects
 
@@ -66,7 +67,7 @@ Limits: 2000 pieces, 60 per file, 64 KB per file. No issues: key `all`. No catal
 
 Never below 3000 Hz. A "Steady light" setting uses 9765 Hz, 12 bit for the night range.
 
-States: off, day, night. Home tap from day or off goes to night: remember the state, fade to the floor, warm only, then night ink in one fast refresh. Home tap from night goes back. Changing light or warmth at night becomes day at the new value. It keeps Night's warm color so that nothing jumps; the chosen warmth changes only when the warmth itself was moved. Sleep keeps the state; wake restores it, never brighter, in the right ink first time.
+States: off, day, night. Home tap from day or off goes to night: remember the state, fade to the floor, warm only, then night ink in one fast refresh. Home tap from night goes back. Changing light or warmth at night becomes day at the new value. It keeps Night's warm color so that nothing jumps; the chosen warmth changes only when the warmth itself was moved. With the light off, a warmth moved on the light sheet is kept for when the light comes on, and the edges of the page do nothing. Sleep keeps the state; wake restores it, never brighter, in the right ink first time.
 
 Fade down 200 ms, up 600 ms, starting within 100 ms of the tap. No card writes during a fade; save once, 1 s after the last change. In code this is `LampNight`, because CrossPoint's "night mode" means inverted output.
 
@@ -78,10 +79,10 @@ Fade down 200 ms, up 600 ms, starting within 100 ms of the tap. No card writes d
 - Body 15 pt on a 34 px baseline step, 20 lines. Frame: top 38, sides 28, bottom 78. First baseline 62, last 708.
 - Two-line titles are balanced and don't end line one on a small word.
 - Smallest lowercase 12 px, capital labels 13 px, word gap 6 px. Gray never carries meaning.
-- Drop cap: 3 lines, first paragraph of articles only.
+- Drop cap: 3 lines, first paragraph of articles only. The lines beside it stay on its page.
 - Pages: at least 2 lines of a paragraph at top and bottom; a heading keeps 2 lines after it.
 
-**Line breaking** (Knuth-Plass, total fit): word space is the larger of the font's space and 0.215 em, never under 0.9 of that. r = (width - natural) / limit, limit 0.5 of the spaces when stretching and 0.1 when shrinking. Cost (1 + 100|r|^3 + penalty)^2, hyphen penalty 50, a second hyphen in a row adds 3000^2, never three. Hyphenate words of 6 letters or more, 2 before and 3 after. The last line is never half a word. Hanging right: `. ,` 0.55, `- ’` 0.5, `”` 0.45, `: ;` 0.35; hanging left: `“` 0.45, `‘` 0.5. Under 32 characters a line, set ragged right. Target: 300 words in 60 ms with 64 KB of PSRAM; over budget, right-to-left, ruby or CJK text uses CrossPoint's breaker.
+**Line breaking** (Knuth-Plass, total fit): word space is the larger of the font's space and 0.215 em, never under 0.9 of that to the nearest pixel (7 and 6 px at 15 pt). r = (width - natural) / limit, limit 0.5 of the spaces when stretching and, when shrinking, the whole pixels that the gaps may give up. The gap after a word that is drawn narrower than the font says gives up none. The gaps of a line are even as drawn. Cost (1 + 100|r|^3 + penalty)^2, hyphen penalty 50, a second hyphen in a row adds 3000^2, never three. Hyphenate words of 6 letters or more, 2 before and 3 after. The last line is never half a word. Hanging right: `. ,` 0.55, `- ’` 0.5, `”` 0.45, `: ;` 0.35; hanging left: `“` 0.45, `‘` 0.5. Under 32 characters a line, set ragged right. Target: 300 words in 60 ms with 64 KB of PSRAM; over budget, right-to-left, ruby or CJK text uses CrossPoint's breaker.
 
 **Letter fit**: shift each glyph by floor(((U.xMin + U.xMax) - (H.xMin + H.xMax)) / 128 + 0.5) px, from the unhinted (U) and hinted (H) 26.6 boxes.
 

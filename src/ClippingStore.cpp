@@ -15,6 +15,8 @@
 
 #include "clippings/ClippingPreview.h"
 #if LAMPLIGHT
+#include <LampSaves.h>
+
 #include "lamplight/LampBoot.h"
 #include "lamplight/LampShelf.h"
 #endif
@@ -222,7 +224,11 @@ ClippingStore::AddResult ClippingStore::addClipping(const uint16_t spineIndex, c
 
   clippingRef(clippingSize++) = clipping;
   dirty = true;
-  if (!writeToFile(&text, clippingSize - 1)) {
+  const bool written = writeToFile(&text, clippingSize - 1);
+#if LAMPLIGHT
+  lamplight::saves::report(written);
+#endif
+  if (!written) {
     --clippingSize;
     dirty = true;
     return AddResult::SaveFailed;
@@ -320,11 +326,12 @@ bool ClippingStore::readClippingText(const Clipping& clipping, std::string& out)
 bool ClippingStore::saveToFile() {
   if (!loaded) return false;
   if (!dirty) return true;
-  if (writeToFile()) {
-    dirty = false;
-    return true;
-  }
-  return false;
+  const bool written = writeToFile();
+#if LAMPLIGHT
+  lamplight::saves::report(written);
+#endif
+  if (written) dirty = false;
+  return written;
 }
 
 bool ClippingStore::prepareSync() {

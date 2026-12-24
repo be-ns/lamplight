@@ -119,6 +119,128 @@ class Characters(ReaderCase):
         text = "<p>A well{}known lamp.</p>"
         self.assertSameShot(self.shots("", text.format("\u2011"))["page"], self.shots("", text.format("-"))["page"])
 
+    # A heading, plain, italic and bold text, and enough of it that the file is not taken for a cover.
+    BODY = "<h2>Up {0}</h2><p>She read {0} by the <i>light {0}</i> of the <b>lamp {0}</b>.</p>" + f"<p>{LINE * 9}</p>"
+
+    def page(self, sign, body=BODY):
+        """The first page of a book with `sign` in it: the glass and the words."""
+        book(self.card / "Books" / "A.epub", "A", [body.format(sign)])
+        run = self.run_script(OPEN_FIRST_BOOK + "text page\nshot page\n")
+        return run.shot("page"), run.text("page")
+
+    def boxes(self, words):
+        return "".join(word.get("boxes", "") for word in words)
+
+    def both_fonts(self):
+        yield "Lamplight"
+        shutil.rmtree(self.card / ".fonts")
+        yield "built in"
+
+    def test_the_rarer_characters_without_a_shape_leave_no_box(self):
+        """The unseen signs of mathematics, a selector of a variant, a tag."""
+        for fonts in self.both_fonts():
+            plain, _ = self.page("x")
+            for mark in ("\u2061", "\u2062", "\u2064", "\ufe00", "\U000e0100", "\U000e0041"):
+                with self.subTest(fonts=fonts, mark=hex(ord(mark))):
+                    marked, words = self.page("x" + mark)
+                    self.assertSameShot(marked, plain)
+                    self.assertEqual(self.boxes(words), "")
+
+    # A sign that these fonts lack, and what the reader writes in its place.
+    WRITTEN = {
+        "Lamplight": [
+            ("21\u2103", "21\u00b0C"),
+            ("70\u2109", "70\u00b0F"),
+            ("\u2155", "\u00b9\u2044\u2085"),
+            ("2\u2159", "2\u00b9\u2044\u2086"),
+            ("10\u207b\u00b3", "10-\u00b3"),
+            ("e\ufb05", "est"),
+            ("Yes\u203c", "Yes!!"),
+            ("\u2713", "\u221a"),
+            ("5\u212a", "5K"),
+        ],
+        "built in": [
+            ("21\u2103", "21\u00b0C"),
+            ("70\u2109", "70\u00b0F"),
+            ("\u2155", "\u00b9\u2044\u2085"),
+            ("2\u2159", "2\u00b9\u2044\u2086"),
+        ],
+    }
+
+    def test_a_sign_the_font_lacks_is_written_with_those_it_has(self):
+        for fonts in self.both_fonts():
+            for sign, written in self.WRITTEN[fonts]:
+                with self.subTest(fonts=fonts, sign=sign.encode("unicode_escape")):
+                    got, words = self.page(sign)
+                    self.assertSameShot(got, self.page(written)[0])
+                    self.assertEqual(self.boxes(words), "")
+                    self.assertIn(sign, "".join(word["text"] for word in words), "the text of the book is as it was")
+
+    def test_a_sign_the_font_has_is_its_own(self):
+        """A minus in the fonts of the card, a double exclamation mark in the built-in one."""
+        for fonts, sign, written in (("Lamplight", "3\u22125", "3\u20135"), ("built in", "Yes\u203c", "Yes!!")):
+            if fonts == "built in":
+                shutil.rmtree(self.card / ".fonts")
+            with self.subTest(fonts=fonts):
+                self.assertTrue(self.page(sign)[0] != self.page(written)[0])
+
+    def test_spaces_of_a_fixed_width_are_blank(self):
+        for fonts in self.both_fonts():
+            for space in ("\u2002", "\u2003", "\u2007", "\u200a", "\u205f"):
+                with self.subTest(fonts=fonts, space=hex(ord(space))):
+                    _, words = self.page(f"a{space}b")
+                    self.assertEqual(self.boxes(words), "")
+
+    def test_a_letter_stays_when_the_font_lacks_it_with_its_mark(self):
+        for fonts in self.both_fonts():
+            with self.subTest(fonts=fonts, mark="the font has it"):
+                # K and k with a line below, and the line as a mark of its own.
+                marked, words = self.page("\u1e34a\u1e35a")
+                bare, bare_words = self.page("Kaka")
+                self.assertEqual(self.boxes(words), "")
+                places = lambda found: [(word["x"], word["baseline"]) for word in found]
+                self.assertEqual(places(words), places(bare_words), "a mark takes no room")
+                differ = [(x, y) for y in range(800) for x in range(480) if marked[y][x] != bare[y][x]]
+                self.assertTrue(differ, "the line below is drawn")
+                # Only below the letters: under the baseline of one of the four words.
+                at = [w for w in words if w["text"].startswith("\u1e34a")]
+                self.assertEqual(len(at), 4)
+                for x, y in differ:
+                    self.assertTrue(
+                        any(w["x"] - 2 <= x <= w["x"] + 90 and w["baseline"] < y <= w["baseline"] + 12 for w in at), (x, y)
+                    )
+            with self.subTest(fonts=fonts, mark="the font lacks it"):
+                # E with a circumflex below. The built-in font has that mark.
+                got, words = self.page("\u1e18ast")
+                bare, bare_words = self.page("East")
+                self.assertEqual(self.boxes(words), "")
+                self.assertEqual(places(words), places(bare_words))
+                if fonts == "Lamplight":
+                    self.assertSameShot(got, bare)
+
+    def test_what_no_font_has_shows_as_a_box_inside_the_margins(self):
+        """Chinese, Japanese and emoji. No font on the reader has them, and a gap would hide that a word is missing."""
+        signs = "\u4e2d\u6587\u3042\U0001f600"
+        body = "<p>She read {0} by the lamp.</p><p>" + "\u4e2d\u6587\u5b57" * 40 + "</p><p>" + "\U0001f600" * 50 + "</p>"
+        body += f"<p>{LINE * 9}</p>"
+        for fonts in self.both_fonts():
+            with self.subTest(fonts=fonts):
+                plain, plain_words = self.page("x")
+                got, words = self.page(signs, body)
+                self.assertEqual(set(self.boxes(words)), set(signs + "\u5b57"))
+                self.assertIn(signs, "".join(word["text"] for word in words))
+                left, _, right, _ = plain.box(bottom=740)
+                box = got.box(bottom=740)
+                self.assertGreaterEqual(box[0], left - 1)
+                self.assertLessEqual(box[2], right + 1, "no line runs into the margin")
+                # The boxes have ink, each as wide as the next.
+                for word in words:
+                    if "boxes" in word:
+                        self.assertIsNotNone(
+                            got.box(word["x"], word["baseline"] - 30, word["x"] + 30, word["baseline"] + 8), word
+                        )
+                self.assertGreaterEqual(len(words), len(plain_words))
+
 
 class Links(ReaderCase):
     def test_a_link_opens_the_page_that_shows_what_it_names(self):

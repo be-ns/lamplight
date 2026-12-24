@@ -142,9 +142,12 @@ class GfxRenderer {
   bool sdFont = false;
   mutable size_t coldMeasurements = 0;
   mutable std::set<std::tuple<int, uint8_t, uint32_t>> preparedAdvances;
+  // The true advance of a glyph in sixteenths of a pixel, for tests of words that are drawn wider or
+  // narrower than the font says. Without it every glyph is as wide as it is drawn.
+  std::function<int(uint32_t)> trueAdvanceFP;
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
-                      BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO,
-                      TextMeasureMode = TextMeasureMode::Layout) const {
+                      BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO, TextMeasureMode = TextMeasureMode::Layout,
+                      int32_t* driftFP = nullptr) const {
     int width = 0;
     uint32_t previous = 0;
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
@@ -160,6 +163,7 @@ class GfxRenderer {
                           : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance
                                                           : 8;
       width += advance + trackingBetween(previous, cp, tracking);
+      if (driftFP && trueAdvanceFP) *driftFP += advance * 16 - trueAdvanceFP(cp);
       previous = cp;
     }
     return width;

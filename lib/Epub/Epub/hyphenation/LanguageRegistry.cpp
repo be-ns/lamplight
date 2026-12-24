@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 
+#include "../LampLayout.h"
 #include "HyphenationCommon.h"
 #include "generated/hyph-de.trie.h"
 #include "generated/hyph-en.trie.h"
@@ -22,6 +23,11 @@ namespace {
 
 // English hyphenation patterns (3/3 minimum prefix/suffix length)
 LanguageHyphenator englishHyphenator(en_patterns, isLatinLetter, 3, 3);
+#if LAMPLIGHT
+// Lamplight's page leaves two letters before a hyphen, as the patterns were made for. Its narrow
+// column needs these breaks (docs/lamplight/spec.md, "Line breaking").
+LanguageHyphenator englishHyphenatorLamp(en_patterns, isLatinLetter, 2, 3);
+#endif
 LanguageHyphenator frenchHyphenator(fr_patterns, isLatinLetter);
 LanguageHyphenator germanHyphenator(de_patterns, isLatinLetter);
 LanguageHyphenator russianHyphenator(ru_patterns, isCyrillicLetter);
@@ -53,6 +59,9 @@ const EntryArray& entries() {
 }  // namespace
 
 const LanguageHyphenator* getLanguageHyphenatorForPrimaryTag(const std::string& primaryTag) {
+#if LAMPLIGHT
+  if (lamplight::layoutOn && primaryTag == "en") return &englishHyphenatorLamp;
+#endif
   const auto& allEntries = entries();
   const auto it = std::find_if(allEntries.begin(), allEntries.end(),
                                [&primaryTag](const LanguageEntry& entry) { return primaryTag == entry.primaryTag; });

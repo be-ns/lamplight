@@ -40,7 +40,7 @@ void LampNight::toggleNight() {
 
 void LampNight::setByHand(const lamplight::LightOutput& light) {
   if (!active) return;
-  state.setByHand(light.step > 0, light.step, light.warmth);
+  state.setByHand(light);
   fade.jump(state.output());
   changed();
 }

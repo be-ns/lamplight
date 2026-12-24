@@ -97,7 +97,7 @@ namespace {
 #if LAMPLIGHT
 // Lamplight's own numbers, so neither firmware reads the other's pages from a shared card. Raise it
 // with every change of layout, here or upstream.
-constexpr uint8_t SECTION_FILE_VERSION = 188;
+constexpr uint8_t SECTION_FILE_VERSION = 189;
 #else
 constexpr uint8_t SECTION_FILE_VERSION = 81;
 #endif

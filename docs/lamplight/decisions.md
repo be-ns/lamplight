@@ -14,6 +14,12 @@
 | Drop cap lines | Set as part of the whole paragraph at the narrow width; the rest is then set again at full width | One breaker, no special case |
 | Below 32 letters a line | Ragged right, at most two hyphens in a row | Justified text needs room to hide its spare space |
 | Right-to-left, CJK, ruby and shaped scripts | Keep CrossPoint's own line breakers | They were written for those scripts |
+| Squeezed word gaps | Whole pixels, down to 0.9 of the space to the nearest pixel: 7 to 6 px at 15 pt, nothing at 12 and 13 pt, where the space is 5 px | A gap is drawn in whole pixels. At 12 pt a tenth of the space, shared out, drew gaps of 3 and 4 px |
+| A word drawn narrower than the font says | The gap after it is not squeezed. It is widened by a pixel where it would still round to less than the tightest gap, counted from where the word truly ends | Letters step in whole pixels, so a word can be drawn a pixel short. Counted that way, such a gap came to 5 px at 15 pt (Q07) |
+| Gaps of a justified line | Even between the words as they are drawn, not as the font measures them | What the letters of a word gain or lose stays inside the word. The white between two words is what the eye sees |
+| English hyphens | Two letters before and three after, as the patterns are made. CrossPoint's page keeps three and three | A line of 34 letters needs every break. With the two rows above, lines with a gap over 18 px fell from 34 to 27 percent |
+| Paragraphs that keep CrossPoint's line breaker | It adds no third hyphen in a row either. A word alone on its line is still split | With breaks after two letters it found more places for a hyphen, and one real page had three lines in a row ending with one |
+| Room between letters to hide a loose line | Not used | Tried. Letters move in whole pixels, and one pixel is 7 percent of a letter: a spaced line shows beside its neighbours. The proof also counts room inside a word as part of the gap after it, so it does not see the gain (Q06) |
 | Page caches | Lamplight's own version numbers, above 180, raised with every change of layout, here or upstream | Neither firmware reads the other's pages from a shared card |
 | Changing between day and night ink | The light moves first; the page follows with one fast refresh once it has settled and no finger is on the glass | One change at a time, no flash |
 | Day and night fonts | Same font ids, whole files kept in memory | A Night tap never lays the page out again and never waits for the card |
@@ -40,6 +46,8 @@
 | The book's indent and centered text | Win over the reader settings | The settings are for running text that doesn't say |
 | Table cells | No first-line indent | It made short rows wrap |
 | A picture and its caption | Move to the next page together | Unless the picture has the page to itself |
+| A paragraph with a drop cap at the end of a page | The lines below the letter break like any others. The lines beside it only move with it: when the last line would stand alone and no line below the letter can go along, the letter, its lines and the heading above them open the next page, and this page ends early | A short page is better than one line alone, and a letter without its lines is worse than both |
+| The heading can't go along with its drop cap paragraph (more than 6 lines in all, or nothing else on the page) | Everything stays, and the last line stands alone | A heading at the foot of a page without its text is worse |
 | Page height | Counted in baselines: the first at 62, the last at or above 708 | 20 lines at the default size, whatever room a face takes above and below |
 | Opener lower block | 47 px higher than the first spec: facts rule 657, facts text 691, closing rule 709, lamp centred near 495 | The page's last baseline is at most 708 (see Page height), so the spec's 738 and 756 cannot be kept |
 | Paragraphs | An indent or space between them, never neither | Turning off CrossPoint's space must not run paragraphs together |
@@ -50,9 +58,22 @@
 | Everything taken out of an article (`press`) | A line in `press-report.json` | Nobody should have to find out by reading |
 | Article without a date (`press`) | Not built | The last page has to show the date |
 | Number of an article (`press`) | Given once, never changed, also when the issue grows | It is in the file's name, and the reader knows its place in a book by the name |
+| Characters without a shape | Word joiners, zero-width spaces and joiners, direction marks, the unseen signs of mathematics, variation selectors and tags draw nothing and take no room, in every font. They still steer lines | A font has no glyph for most of them, and a box in every "word—" is worse than any one missing letter |
+| A sign the font lacks | Written with characters the font has, from a short sorted table (`LampStandIn.cpp`): a hyphen for U+2011, °C for ℃, ¹⁄₅ for ⅕, ff for a ligature. Only when the font lacks it, and only on the glass: the text of the book, clippings and search stay as they are | The page says what the file says. A font that has the sign draws its own |
+| Fractions the font lacks | Small figures and a fraction slash when the font has them, else plain digits, with a thin space after a whole number | 2⅕ must not read as 21/5 |
+| A letter with a mark the font lacks | The letter, and the mark too when the font has it as a combining mark that sits above or below the middle. One mark above and one below at most; horns, hooks and strokes are left out | A right letter with a mark missing reads; a box does not |
+| What no font has | Chinese, Japanese, emoji and other symbols stay the font's box for unknown characters | A gap would hide that something is missing, and a wrong letter would lie. No font file is added for them |
+| A second font for missing letters | None for reading fonts. The built-in Noto Sans would add a few rare Latin letters and signs and nothing for Chinese or emoji, in another face, and linking it makes every letter of a page ask two fonts | CrossPoint's chain stays for book fonts and for the font of the menus |
 | Signs the fonts lack (`press`) | ✓ becomes √ and ✗ becomes ×; a table with others becomes text | In a picture both would be the same empty box, so yes would read as no |
 | Folders inside a git repository (`press`) | Refused unless git ignores them | Article text must never be committed |
 | Books over Wi-Fi (`press`) | A list on the reader of what was sent, as SHA-256 | The size alone misses a corrected number, and sending everything loses your place |
 | Footnotes in lessons (`press`) | Refused; links go on a last page | A lesson is five short pages, and a note would need a sixth to jump to |
 | Names of the sources on Home | As `sources.json` on the card has them, English by default | They are the reader's data, like folder names |
 | Long Lamplight blocks inside CrossPoint's files | Left there for now | Moving them risks pages that were tested as they are; better with the next upstream merge |
+| Text against the right edge | Ends where its ink ends, read from the boxes of its glyphs. Labels in capitals also start with their ink at a left edge; other text starts at the place of its first letter | An italic f reaches 6 px past its own width. The lines of a list begin at one x, whatever their first letter |
+| Warmth moved while the light is off | Kept for later and saved; the light stays off | The sheet shows the control at all times, so a touch must count |
+| Edge slides while the light is off | Do nothing, as in CrossPoint | Nothing on the page would show the change |
+| A save that the card does not take | One note over the foot of the screen for 5 s, at the first save that fails. Again only after a save that worked, or after a restart. No touch waits for it, and turning the page ends it | The place and the Passages must not get lost without a word, and reading must go on |
+| Full card or another fault | One wording for both: "Could not save to the card. It may be full." | A short write looks the same either way, and counting the free room reads the whole table of the card |
+| A save that keeps failing | Tried again with the next page or the next change, never in between | With room on the card it works again without a restart, and each failed try costs a read of the card's whole table |
+| A message over the page | Its 2.5 s start when it is on the glass | A full card answers after a second or more, and "This passage was not kept" was over before anyone saw it |

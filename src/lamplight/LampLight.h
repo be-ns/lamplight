@@ -89,7 +89,9 @@ struct LightState {
   }
 
   // A change by hand always means day, at the value the hand chose. What it did not move stays as it
-  // is. Turning the light off chooses no value, so the day light keeps its own.
+  // is. Turning the light off chooses no value, so the day light keeps its own. That holds for a
+  // light that is off already: CrossPoint's controls come this way, and what they hold for a light
+  // that is off can still be Night's color.
   void setByHand(const bool on, const uint8_t step, const uint8_t newWarmth) {
     const bool warmthMoved = newWarmth != output().warmth;
     staysWarm = on && !warmthMoved && (isNight || staysWarm);
@@ -105,6 +107,17 @@ struct LightState {
     dayStep = std::clamp<uint8_t>(step, 1, LIGHT_STEPS);
     warmth = std::min<uint8_t>(newWarmth, 100);
     staysWarm = false;
+  }
+
+  // A change by hand on a control that shows the light itself, as the light sheet does: `shown` is
+  // what it shows now. Off before and after, only the warmth can have moved. No light shows it, so
+  // the light stays off and the warmth is the one for later.
+  void setByHand(const LightOutput& shown) {
+    if (shown.step == 0 && output().step == 0) {
+      chooseForLater(dayStep, shown.warmth);
+    } else {
+      setByHand(shown.step > 0, shown.step, shown.warmth);
+    }
   }
 
   LightOutput output() const {

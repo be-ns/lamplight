@@ -217,6 +217,26 @@ class Books(BookCase):
             with self.subTest(words=count):
                 self.assertRules(self.prove(chapter + prose(1)), "lone-line")
 
+    def test_a_short_paragraph_with_a_drop_cap_at_every_height_of_the_page(self):
+        """Four and five lines, of which three stand beside the letter, below text and below a heading."""
+        words = " ".join([SENTENCES[0]] * 10).split()
+        for count in (18, 23):
+            for above in range(13, 19):
+                before = "<p>" + "<br/>".join(["The keeper trimmed the wick."] * above) + "</p>"
+                for heading in ("", "<h2>Two</h2>"):
+                    chapter = f'{before}{heading}<p class="first">{" ".join(words[:count])}</p>'
+                    with self.subTest(words=count, above=above, heading=bool(heading)):
+                        self.assertRules(self.prove(chapter + prose(1)), "text", "lone-line", "heading", "night")
+
+    def test_a_first_paragraph_of_three_pages_ends_with_two_lines(self):
+        words = " ".join(SENTENCES * 8).split()
+        for count in range(214, 238, 3):
+            chapter = f'<h2>One</h2><p class="first">{" ".join(words[:count])}</p>'
+            with self.subTest(words=count):
+                result = self.prove(chapter + prose(1))
+                self.assertGreaterEqual(result["pages"], 3)
+                self.assertRules(result, "text", "lone-line", "heading", "night")
+
     @known("Q10")
     def test_a_long_heading_takes_the_text_below_it_along(self):
         """Five lines of heading, and a paragraph of three lines with room for two."""

@@ -1,3 +1,4 @@
+#include <Epub/Epub/LampLayout.h>
 #include <Epub/Epub/ParsedText.h>
 #include <Epub/Epub/blocks/TextBlock.h>
 #include <Epub/Epub/hyphenation/Hyphenator.h>
@@ -7,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <random>
@@ -502,6 +504,177 @@ TEST(EvenLines, RunningOutOfMemoryLosesNothing) {
   }
 }
 
+// A real font steps its letters in whole pixels, so a word is drawn a little wider or narrower
+// than the font says. Here every letter is up to three eighths of a pixel off, in sixteenths.
+int offBy(const uint32_t cp) { return static_cast<int>(cp * 7 % 13) - 6; }
+
+struct DriftingPage : Page {
+  DriftingPage() {
+    renderer.trueAdvanceFP = [this](const uint32_t cp) { return renderer.glyphAdvance(cp) * 16 + offBy(cp); };
+  }
+  // Drawn width less true width, in sixteenths of a pixel.
+  static int drift(const std::string& word) {
+    int sum = 0;
+    const auto* text = reinterpret_cast<const uint8_t*>(word.c_str());
+    while (const uint32_t cp = utf8NextCodepoint(&text)) sum -= offBy(cp);
+    return sum;
+  }
+};
+
+// Where a word is drawn narrower than the font says, the next word stands nearer to its true end
+// than the gap between them shows. Counted from there, no gap may round to less than the tightest
+// one: 6 px at 15 pt.
+TEST(EvenLines, NoGapIsTooNarrowByTheFontsOwnMeasure) {
+  int squeezed = 0;
+  int kept = 0;
+  for (const char* text : PROSE) {
+    for (int width = 300; width <= WIDTH; width += 4) {
+      DriftingPage page;
+      page.set(*page.paragraph(text), width);
+      for (size_t i = 0; i < page.lines.size(); ++i) {
+        const auto& line = page.lines[i];
+        bool tight = false;
+        int stiff = 0;
+        for (size_t w = 1; w < line.x.size(); ++w) {
+          const int gap = line.x[w] - line.x[w - 1] - line.width[w - 1];
+          if (gap == 0) continue;  // the words touch
+          const int drift = DriftingPage::drift(line.words[w - 1]);
+          EXPECT_GE(gap, 6) << line.words[w - 1];
+          EXPECT_GE(gap * 16 + drift, 6 * 16 - 4) << line.words[w - 1] << " at width " << width;
+          tight = tight || gap == 6;
+          stiff += gap == 7 && drift < -4;
+        }
+        squeezed += tight;
+        if (tight) kept += stiff;
+        if (i + 1 < page.lines.size()) {
+          EXPECT_EQ(line.right(), width + hangOf(line.words.back())) << "line " << i << " at width " << width;
+        }
+      }
+      EXPECT_EQ(letters(page.lines), letters(std::string(text)));
+    }
+  }
+  // Both happen: lines that are squeezed, and gaps on them that keep their width.
+  EXPECT_GT(squeezed, 50);
+  EXPECT_GT(kept, 20);
+}
+
+// What a word's letters lose or gain stays inside the word. The gaps of a line are still as even
+// as whole pixels allow.
+TEST(EvenLines, GapsStayEvenWhenWordsDrift) {
+  int lines = 0;
+  for (const char* text : PROSE) {
+    DriftingPage page;
+    page.set(*page.paragraph(text));
+    for (size_t i = 0; i + 1 < page.lines.size(); ++i) {
+      const auto gaps = gapsOf(page.lines[i]);
+      if (gaps.empty()) continue;
+      const auto [low, high] = std::minmax_element(gaps.begin(), gaps.end());
+      if (*low < 8) continue;  // a squeezed line keeps some gaps wider: see above
+      EXPECT_LE(*high - *low, 1) << "line " << i;
+      ++lines;
+    }
+  }
+  EXPECT_GT(lines, 20);
+}
+
+// Lines that are not justified have the font's space everywhere.
+TEST(EvenLines, RaggedLinesKeepThePlainSpaceWhenWordsDrift) {
+  DriftingPage page;
+  page.style.alignment = CssTextAlign::Left;
+  page.set(*page.paragraph(PROSE[1]));
+  ASSERT_GT(page.lines.size(), 3u);
+  for (const auto& line : page.lines) {
+    for (const int gap : gapsOf(line)) EXPECT_EQ(gap, 7);
+  }
+}
+
+// At 15 pt the space is 7 px and a squeezed line takes one whole pixel from a gap, never more.
+TEST(EvenLines, ASqueezedGapGivesUpOnePixel) {
+  int six = 0;
+  for (const char* text : PROSE) {
+    for (int width = 300; width <= WIDTH; width += 4) {
+      Page page;
+      page.set(*page.paragraph(text), width);
+      for (const auto& line : page.lines) {
+        for (const int gap : gapsOf(line)) {
+          EXPECT_GE(gap, 6);
+          six += gap == 6;
+        }
+      }
+    }
+  }
+  EXPECT_GT(six, 100);
+}
+
+// Text set against the right edge keeps CrossPoint's breaker, which takes each line as it comes. On Lamplight's
+// page it adds no third hyphen in a row either.
+TEST(EvenLines, TheOrdinaryBreakerAddsNoThirdHyphenInARow) {
+  int hyphens = 0;
+  for (const bool lamp : {true, false}) {
+    lamplight::layoutOn = lamp;
+    Hyphenator::setPreferredLanguage("en");
+    int longest = 0;
+    for (int width = 150; width <= WIDTH; width += 2) {
+      for (const char* prose : PROSE) {
+        Page page;
+        page.style.alignment = CssTextAlign::Right;
+        auto text = page.paragraph(prose);
+        page.set(*text, width);
+        int run = 0;
+        for (const Line& line : page.lines) {
+          // A word wider than the line is split wherever it must be.
+          const bool counts = endsWithHyphen(line) && line.words.size() > 1;
+          run = counts ? run + 1 : 0;
+          hyphens += counts;
+          longest = std::max(longest, run);
+        }
+        std::string all;
+        for (const Line& line : page.lines) {
+          for (const std::string& word : line.words) all += word;
+        }
+        std::string asked(prose);
+        asked.erase(std::remove(asked.begin(), asked.end(), ' '), asked.end());
+        all.erase(std::remove(all.begin(), all.end(), '-'), all.end());
+        asked.erase(std::remove(asked.begin(), asked.end(), '-'), asked.end());
+        EXPECT_EQ(all, asked) << width;
+      }
+    }
+    if (lamp) {
+      EXPECT_LE(longest, 2);
+    } else {
+      EXPECT_GT(longest, 2) << "CrossPoint's page is as it was";
+    }
+  }
+  EXPECT_GT(hyphens, 500);
+  lamplight::layoutOn = true;
+  Hyphenator::setPreferredLanguage("en");
+}
+
+// The patterns for English are made for two letters before a hyphen. CrossPoint's page keeps three.
+TEST(EvenLines, EnglishMayBreakAfterTwoLetters) {
+  Hyphenator::setPreferredLanguage("en");
+  const auto breaksAfterTwo = [](const std::string& word) {
+    for (const auto& b : Hyphenator::breakOffsets(word, false)) {
+      if (b.byteOffset == 2) return true;
+    }
+    return false;
+  };
+  EXPECT_TRUE(breaksAfterTwo("between"));
+  EXPECT_TRUE(breaksAfterTwo("remember"));
+  for (const char* word : {"between", "remember", "decided", "important"}) {
+    for (const auto& b : Hyphenator::breakOffsets(word, false)) {
+      EXPECT_GE(b.byteOffset, 2u) << word;
+      EXPECT_LE(b.byteOffset + 3, strlen(word)) << word;
+    }
+  }
+  lamplight::layoutOn = false;
+  Hyphenator::setPreferredLanguage("en");  // the language is looked up when a book opens
+  EXPECT_FALSE(breaksAfterTwo("between"));
+  EXPECT_FALSE(breaksAfterTwo("remember"));
+  lamplight::layoutOn = true;
+  Hyphenator::setPreferredLanguage("en");
+}
+
 // Random words, widths, attachments and settings: nothing lost, nothing past the edge.
 TEST(EvenLines, RandomParagraphsAreComplete) {
   std::mt19937 random(3);
@@ -603,6 +776,30 @@ TEST(InvisibleCharacters, ThePageIsTheSameWithoutThem) {
         auto plain = sourceParagraph(page, text, focus);
         auto marked = sourceParagraph(
             page, with(with(text, "—", mark + std::string("—")), "regulating", std::string("regulating") + mark),
+            focus);
+        const auto expected = tokensOf(page, *plain, width);
+        const auto got = tokensOf(page, *marked, width);
+        ASSERT_EQ(got.size(), expected.size()) << codepoints(mark)[0];
+        for (size_t i = 0; i < got.size(); ++i) {
+          EXPECT_EQ(got[i].text, expected[i].text);
+          EXPECT_EQ(got[i].line, expected[i].line);
+          EXPECT_EQ(got[i].x, expected[i].x);
+        }
+      }
+    }
+  }
+}
+
+// The unseen signs of mathematics, the selectors of a variant and tags have no shape either.
+TEST(InvisibleCharacters, ThePageIsTheSameWithoutTheRarerOnes) {
+  for (const char* mark : {"\u2061", "\u2062", "\u2063", "\u2064", "\uFE00", "\U000E0001", "\U000E0100"}) {
+    for (const bool focus : {false, true}) {
+      for (int width = 300; width <= WIDTH; width += 62) {
+        Page page;
+        const std::string text = PROSE[1];
+        auto plain = sourceParagraph(page, text, focus);
+        auto marked = sourceParagraph(
+            page, with(with(text, "—", mark + std::string("—")), "regulating", std::string("regu") + mark + "lating"),
             focus);
         const auto expected = tokensOf(page, *plain, width);
         const auto got = tokensOf(page, *marked, width);

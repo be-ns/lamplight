@@ -68,9 +68,11 @@ class LampPen {
   // Height of a capital in the Lamplight faces.
   static constexpr int capHeight(const LampType& type) { return type.points * 150 * 64 / (72 * 100); }
   // `x` is the left edge, the middle or the right edge. Text wider than `room` ends in an ellipsis.
+  // The right edge is where the ink ends: the last letter may lean past its own width.
   void text(const LampType& type, int x, int baseline, const std::string& text, Align align = Align::Left, int room = 0,
             bool black = true);
-  // Bold capitals with air between them. Pass the text as it is written.
+  // Bold capitals with air between them. Pass the text as it is written. Its ink starts at a left
+  // edge and ends at a right one.
   void label(int x, int baseline, std::string_view text, Align align = Align::Left, int room = 0, bool black = true);
   int labelWidth(std::string_view text);
   // At most `maxLines` even lines. `whole`, when given, is false when the end had to go.
@@ -85,6 +87,8 @@ class LampPen {
   void dotted(int fromX, int toX, int y);
   void node(int x, int y, int radius, bool black = true);
   void ornament(const lamplight::Ornament& ornament, int centerX, int centerY, bool black = true);
+  // A few words in a frame over the foot of the screen, for a moment. What is under them goes on as it was.
+  void footNote(const std::string& words);
 
  private:
   int font(const LampType& type);

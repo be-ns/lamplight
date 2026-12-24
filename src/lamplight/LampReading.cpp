@@ -369,23 +369,28 @@ std::string EpubReaderActivity::pageText() const {
 
 // For the render task: some words over the foot of the page, for a moment.
 void EpubReaderActivity::sayOverPage(const char* message) {
-  LampPen pen(renderer, (renderer.getScreenWidth() - 480) / 2);
-  constexpr int LINE = 28;
-  const auto lines = pen.lines(lamptype::NOTE, message, 392, 3);
-  const int count = static_cast<int>(lines.size());
-  // In the place of the folio. Three lines take a line of the page too.
-  const int bottom = renderer.getScreenHeight() - 9;
-  const int top = bottom - (count > 2 ? 108 : 74);
-  const LampRect box{28, top, 424, bottom - top};
-  pen.fill(box, false);
-  pen.frame(box);
-  int baseline = (top + bottom - (count - 1) * LINE + LampPen::capHeight(lamptype::NOTE)) / 2;
-  for (const std::string& line : lines) {
-    pen.text(lamptype::NOTE, 240, baseline, line, LampPen::Align::Center);
-    baseline += LINE;
-  }
+  LampPen(renderer, (renderer.getScreenWidth() - 480) / 2).footNote(message);
   const ReaderUtils::ReaderRefreshScope readerRefresh;
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+}
+
+// For the render task, after the place was saved or was not. The card did not take a save: said once,
+// until its time is over or the page is turned. It waits while something else is said or a sheet is open.
+void EpubReaderActivity::sayIfNotSaved(const bool room) {
+  saveNotice.look();
+  const uint32_t page = static_cast<uint32_t>(currentSpineIndex) << 16 | static_cast<uint16_t>(section->currentPage);
+  // Who turns the page has seen the words at its foot. They do not follow to every page.
+  if (saveNotice.showing() && page != saveNoticePage) saveNotice.seen();
+  if (!saveNotice.draws(room, millis())) return;
+  sayOverPage(tr(STR_LAMP_NOT_SAVED));
+  saveNotice.shown(millis());
+  saveNoticePage = page;
+}
+
+// For the render task: a message about a passage is on the glass, and its time starts now.
+// A card that is full answers slowly, and the message would be over before anyone saw it.
+void EpubReaderActivity::clippingMessageShown() {
+  if (clippingMessageTime != clippingMessageSeen) clippingMessageSeen = clippingMessageTime = millis();
 }
 
 // Until one is chosen in Settings, the first dictionary on the card is the reader's.

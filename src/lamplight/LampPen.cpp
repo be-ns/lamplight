@@ -5,6 +5,8 @@
 #include <GfxRenderer.h>
 #include <Utf8.h>
 
+#include <algorithm>
+
 #include "TitleLines.h"
 
 namespace {
@@ -16,6 +18,40 @@ int toPixels(const int sixteenths) { return (sixteenths + 8) / 16; }
 int leftOf(const int x, const int width, const LampPen::Align align) {
   if (align == LampPen::Align::Center) return x - width / 2;
   return align == LampPen::Align::Right ? x - width : x;
+}
+
+// How far the ink of a text reaches out of its own width. An italic f leans over the letter after
+// it, and at the end of a line over the margin; the serif of a W starts before the letter does.
+struct Overhang {
+  int before = 0;  // left of the place where the text starts
+  int after = 0;   // right of the place where the next letter would start
+};
+
+// Read from the boxes of the glyphs, placed as drawText places them. No bitmap is looked at.
+Overhang overhangOf(const GfxRenderer& renderer, const int fontId, const std::string& text,
+                    const EpdFontFamily::Style style) {
+  const auto found = renderer.getFontMap().find(fontId);
+  if (found == renderer.getFontMap().end()) return {};
+  const EpdFontFamily& font = found->second;
+  const char* at = text.c_str();
+  int pen = 0;
+  int from = 0;
+  int to = 0;
+  int32_t advance = 0;  // of the glyph before, in 1/16 px
+  uint32_t before = 0;
+  while (uint32_t cp = utf8NextCodepoint(reinterpret_cast<const unsigned char**>(&at))) {
+    if (utf8IsCombiningMark(cp)) continue;  // it stands over the letter before it
+    cp = font.applyLigatures(cp, at, style);
+    EpdGlyph scratch;
+    const EpdGlyph* glyph = font.getGlyphMetrics(cp, scratch, style);
+    if (!glyph) continue;
+    if (before != 0) pen += fp4::toPixel(advance + font.getKerning(before, cp, style));
+    from = std::min(from, pen + glyph->left);
+    to = std::max(to, pen + glyph->left + glyph->width);
+    advance = glyph->advanceX;
+    before = cp;
+  }
+  return {-from, std::max(0, to - pen - fp4::toPixel(advance))};
 }
 
 // As many whole words as fit with an ellipsis after them; part of a word when not even one does.
@@ -82,8 +118,12 @@ void LampPen::text(const LampType& type, const int x, const int baseline, const 
     return renderer.getTextAdvanceX(fontId, line.c_str(), type.style);
   };
   const std::string shown = room > 0 && measure(text) > room ? cutToFit(text, room, measure) : text;
-  renderer.drawText(fontId, originX + leftOf(x, measure(shown), align), baseline - renderer.getFontAscenderSize(fontId),
-                    shown.c_str(), black, type.style);
+  int left = leftOf(x, measure(shown), align);
+  // The right edge is where the ink ends, not where the next letter would start. The left edge
+  // stays the start of the first letter: the lines of a list begin at one x.
+  if (align == Align::Right) left -= overhangOf(renderer, fontId, shown, type.style).after;
+  renderer.drawText(fontId, originX + left, baseline - renderer.getFontAscenderSize(fontId), shown.c_str(), black,
+                    type.style);
 }
 
 int LampPen::labelWidth(const std::string_view text) {
@@ -97,7 +137,11 @@ void LampPen::label(const int x, const int baseline, const std::string_view text
   std::string upper = capitals(text);
   if (room > 0 && measure(upper) > room) upper = cutToFit(std::move(upper), room, measure);
   const int wide = measure(upper);
-  const int left = originX + leftOf(x, wide, align);
+  // A label stands against an edge with its ink, on both sides.
+  const Overhang over = overhangOf(renderer, fontId, upper, lamptype::LABEL.style);
+  int left = originX + leftOf(x, wide, align);
+  if (align == Align::Left) left += over.before;
+  if (align == Align::Right) left -= over.after;
   const int top = baseline - renderer.getFontAscenderSize(fontId);
   walkLabel(renderer, fontId, upper, [&](const uint32_t cp, const int at) {
     std::string one;
@@ -133,6 +177,23 @@ void LampPen::frame(const LampRect& rect, const int thickness) {
   across(rect.x, rect.right(), rect.bottom() - thickness, thickness);
   down(rect.x, rect.y, rect.bottom(), thickness);
   down(rect.right() - thickness, rect.y, rect.bottom(), thickness);
+}
+
+void LampPen::footNote(const std::string& words) {
+  constexpr int LINE = 28;
+  const auto rows = lines(lamptype::NOTE, words, 392, 3);
+  const int count = static_cast<int>(rows.size());
+  // In the place of the folio. Three lines take a line of the page too.
+  const int bottom = renderer.getScreenHeight() - 9;
+  const int top = bottom - (count > 2 ? 108 : 74);
+  const LampRect box{28, top, 424, bottom - top};
+  fill(box, false);
+  frame(box);
+  int baseline = (top + bottom - (count - 1) * LINE + capHeight(lamptype::NOTE)) / 2;
+  for (const std::string& row : rows) {
+    text(lamptype::NOTE, 240, baseline, row, Align::Center);
+    baseline += LINE;
+  }
 }
 
 void LampPen::across(const int fromX, const int toX, const int y, const int thickness) {

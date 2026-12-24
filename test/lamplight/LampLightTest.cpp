@@ -109,6 +109,82 @@ TEST(LampLight, ALevelChosenWhileTheLightIsOffIsTheOneItComesOnWith) {
   EXPECT_EQ(s.output(), (LightOutput{20, 30}));
 }
 
+TEST(LampLight, AWarmthMovedWhileTheLightIsOffIsKeptAndTheLightStaysOff) {
+  LightState s;
+  s.setByHand(true, 14, 60);
+  s.setByHand(LightOutput{0, 60});  // the hand turns the light off
+  for (const uint8_t warmth : {uint8_t{70}, uint8_t{100}, uint8_t{0}, uint8_t{30}}) {
+    s.setByHand(LightOutput{0, warmth});
+    EXPECT_EQ(s.output(), (LightOutput{0, warmth}));
+    EXPECT_FALSE(s.lightOn);
+    EXPECT_FALSE(s.isNight);
+    EXPECT_EQ(s.warmth, warmth);
+    EXPECT_EQ(s.dayStep, 14);
+  }
+}
+
+TEST(LampLight, TheLightComesOnWithTheWarmthChosenWhileItWasOff) {
+  LightState s;
+  s.setByHand(LightOutput{0, 100});
+  s.setByHand(LightOutput{12, s.output().warmth});  // a tap on the track of the light
+  EXPECT_EQ(s.output(), (LightOutput{12, 100}));
+  EXPECT_EQ(s.warmth, 100);
+  // Night and back is the same light, in the chosen color.
+  s.toggleNight();
+  EXPECT_EQ(s.output(), (LightOutput{6, 100}));
+  s.toggleNight();
+  EXPECT_EQ(s.output(), (LightOutput{12, 100}));
+}
+
+TEST(LampLight, NightFromOffKeepsTheWarmthChosenWhileItWasOff) {
+  LightState s;
+  s.setByHand(LightOutput{0, 30});
+  s.toggleNight();
+  EXPECT_EQ(s.output(), (LightOutput{6, 100}));  // Night has its own color
+  EXPECT_EQ(s.warmth, 30);
+  s.toggleNight();
+  EXPECT_EQ(s.output(), (LightOutput{0, 30}));
+  s.setByHand(LightOutput{14, s.output().warmth});
+  EXPECT_EQ(s.output(), (LightOutput{14, 30}));
+}
+
+TEST(LampLight, AWarmthMovedAtNightBecomesDayAtTheFloor) {
+  LightState s;
+  s.setByHand(true, 14, 60);
+  s.toggleNight();
+  s.setByHand(LightOutput{6, 50});
+  EXPECT_FALSE(s.isNight);
+  EXPECT_TRUE(s.lightOn);
+  EXPECT_EQ(s.output(), (LightOutput{6, 50}));
+  EXPECT_EQ(s.warmth, 50);
+}
+
+TEST(LampLight, TurningALitLightOffChoosesNoWarmth) {
+  // The control shows Night's color, or the one day kept from it. Neither was chosen.
+  LightState night;
+  night.setByHand(true, 14, 60);
+  night.toggleNight();
+  night.setByHand(LightOutput{0, 100});
+  EXPECT_EQ(night.output(), (LightOutput{0, 60}));
+
+  LightState warmDay;
+  warmDay.setByHand(true, 14, 60);
+  warmDay.toggleNight();
+  warmDay.setByHand(LightOutput{7, 100});
+  warmDay.setByHand(LightOutput{0, 100});
+  EXPECT_EQ(warmDay.output(), (LightOutput{0, 60}));
+  EXPECT_EQ(warmDay.dayStep, 7);
+}
+
+TEST(LampLight, CrossPointsControlsChooseNoWarmthForALightThatIsOff) {
+  // What they hold can be Night's color from before the light went off.
+  LightState s;
+  s.setByHand(true, 14, 60);
+  s.setByHand(false, 14, 60);
+  s.setByHand(false, 14, 100);
+  EXPECT_EQ(s.output(), (LightOutput{0, 60}));
+}
+
 TEST(LampLight, MovingTheWarmthAfterNightChoosesIt) {
   LightState s;
   s.setByHand(true, 14, 60);

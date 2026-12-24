@@ -556,12 +556,14 @@ def prove(path, day_only=False, evidence=None):
     most = letters // 250 + 3 * pictures + len(blocks) // 4 + 60
     proof = Proof(blocks)
     lines = {}
+    boxes = set()  # letters the reader drew as the font's box for unknown characters
     with tempfile.TemporaryDirectory(prefix="prove") as folder:
         simulator = Simulator(path, pathlib.Path(folder))
         for night in (False, True)[: 1 if day_only else 2]:
             count = 0
             for number, (words, picture) in enumerate(simulator.pages(night, most), 1):
                 places = [(word["x"], word["baseline"], word["text"]) for word in words if word["baseline"] < FOLIO]
+                boxes.update(letter for word in words for letter in word.get("boxes", ""))
                 if not night:
                     if proof.done() or not proof.page(number, words):
                         break
@@ -595,6 +597,8 @@ def prove(path, day_only=False, evidence=None):
         "letters": letters,
         "justified": justified,
         "wide": wide,
+        # Not a rule. "letters" asks the font file, and so can't know what the reader wrote in a letter's place.
+        "boxes": " ".join(f"U+{ord(letter):04X}" for letter in sorted(boxes)),
     }
     return {"book": path.stem, **numbers, "problems": sorted(proof.problems, key=lambda one: one["page"])}
 
@@ -630,7 +634,7 @@ def main():
     books = sorted(file for one in options.books for file in (one.rglob("*.epub") if one.is_dir() else [one]))
     part, parts = map(int, options.part.split("/"))
     jobs = [(book, options.day_only, options.evidence) for book in books[part - 1 :: parts]]
-    total, broken = collections.Counter(), collections.Counter()
+    total, broken, boxes = collections.Counter(), collections.Counter(), set()
     report = open(options.report, "w") if options.report else None
     with multiprocessing.Pool(options.jobs) as pool:
         for result in pool.imap_unordered(work, jobs):
@@ -638,6 +642,7 @@ def main():
                 print(json.dumps(result, ensure_ascii=False), file=report, flush=True)
             for key in ("pages", "letters", "justified", "wide"):
                 total[key] += result.get(key, 0)
+            boxes.update(result.get("boxes", "").split())
             rules = collections.Counter(problem["rule"] for problem in result["problems"])
             broken.update(rules)
             broken["error"] += "error" in result
@@ -650,6 +655,8 @@ def main():
     for rule, count in broken.items():
         if count:
             print(f"{rule}: {count}  ({RULES.get(rule, 'the book could not be read')})")
+    if boxes:
+        print(f"drawn as a box: {' '.join(sorted(boxes))}")
     sys.exit(1 if +broken else 0)
 
 

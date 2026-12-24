@@ -2,7 +2,7 @@
 
 Screen: Light sheet  
 Level: Minor  
-State: open
+State: fixed
 
 ## Steps
 
@@ -26,3 +26,7 @@ Test: `test_t04_screens.LightSheet.test_the_words_stay_in_the_column` in `test/l
 ## Where to look
 
 The width of the word is its advance. An italic f reaches past it.
+
+## Fixed
+
+`LampPen::text` now puts the right edge of right-aligned text where its ink ends, read from the boxes of the glyphs, so every right-aligned value on Lamplight's screens is covered. "off" ends at x 451.

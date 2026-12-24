@@ -17,6 +17,11 @@
 #include <TtfEpdFont.h>
 #include <Utf8.h>
 
+#if LAMPLIGHT
+#include <Epub/LampLayout.h>
+#include <LampStandIn.h>
+#endif
+
 #include <algorithm>
 
 #include "../Memory/Memory.h"
@@ -976,6 +981,13 @@ VisualText resolveVisualText(const char* text, std::string& visualBuffer, const 
   const char* plain =
       scan.rtl || baseDir == BidiUtils::BidiBaseDir::RTL ? resolveBidiText(text, visualBuffer, baseDir) : text;
   if (scan.tokenPlanes) plain = replaceTokenPlanes(plain, visualBuffer);
+#if LAMPLIGHT
+  // Characters the font lacks are written with others it has. Here, so that every path sees them.
+  if (lamplight::layoutOn && lamplight::beyondAscii(plain)) {
+    const auto font = fonts.find(fontId);
+    if (font != fonts.end()) plain = lamplight::withStandIns(plain, visualBuffer, font->second, style);
+  }
+#endif
   if (!scan.complexScript) return {plain, false};
   const auto it = fonts.find(fontId);
   return resolveComplexText(plain, visualBuffer, it == fonts.end() ? nullptr : &it->second, style);
@@ -2354,7 +2366,7 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style styl
   return spaceGlyph ? fp4::toPixel(spaceGlyph->advanceX) : 0;  // snap 12.4 fixed-point to nearest pixel
 }
 
-int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
+int GfxRenderer::getSpaceAdvance(const int fontId, uint32_t leftCp, uint32_t rightCp,
                                  const EpdFontFamily::Style style) const {
   // Advance table fast-path for SD card fonts during layout.
   // Kern data is not loaded during layout (consistent with previous metadataOnly behavior),
@@ -2367,6 +2379,12 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
   const auto& font = fontIt->second;
+#if LAMPLIGHT
+  if (lamplight::layoutOn) {
+    leftCp = lamplight::edgeOf(leftCp, font, style, true);
+    rightCp = lamplight::edgeOf(rightCp, font, style, false);
+  }
+#endif
   const auto spaceGlyph = font.getGlyph(' ', style);
   const int32_t spaceAdvanceFP = spaceGlyph ? static_cast<int32_t>(spaceGlyph->advanceX) : 0;
   // Combine space advance + flanking kern into one fixed-point sum before snapping.
@@ -2376,16 +2394,23 @@ int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const 
   return fp4::toPixel(spaceAdvanceFP + kernFP);
 }
 
-int GfxRenderer::getKerning(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
-                            const EpdFontFamily::Style style, const int8_t tracking) const {
+int GfxRenderer::getKerning(const int fontId, uint32_t leftCp, uint32_t rightCp, const EpdFontFamily::Style style,
+                            const int8_t tracking) const {
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
+#if LAMPLIGHT
+  if (lamplight::layoutOn) {
+    leftCp = lamplight::edgeOf(leftCp, fontIt->second, style, true);
+    rightCp = lamplight::edgeOf(rightCp, fontIt->second, style, false);
+  }
+#endif
   const int kernFP = fontIt->second.getKerning(leftCp, rightCp, style);      // 4.4 fixed-point
   return fp4::toPixel(kernFP) + trackingBetween(leftCp, rightCp, tracking);  // snap 4.4 fixed-point to nearest pixel
 }
 
 int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFamily::Style style, const int8_t tracking,
-                                 const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode) const {
+                                 const BidiUtils::BidiBaseDir baseDir, const TextMeasureMode mode,
+                                 int32_t* driftFP) const {
   // Match the font drawText would use for non-Latin strings (see resolveTextFontId).
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
   // Measure the exact codepoint stream drawText renders: bidi-reordered and
@@ -2396,7 +2421,7 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
   // right margin.
   std::string visual;
   const VisualText visualText = resolveVisualText(text, visual, baseDir, fontMap, resolvedFontId, style);
-  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode);
+  return measureVisualText(resolvedFontId, visualText.text, visualText.shaped, style, tracking, mode, driftFP);
 }
 
 int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, const EpdFontFamily::Style style,
@@ -2409,8 +2434,24 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const LaidOutText& text, cons
 }
 
 int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, const bool shapedText,
-                                   const EpdFontFamily::Style style, const int8_t tracking,
-                                   const TextMeasureMode mode) const {
+                                   const EpdFontFamily::Style style, const int8_t tracking, const TextMeasureMode mode,
+                                   int32_t* driftFP) const {
+  // A TTF font's advances lose up to 3/64 px each when they are cut to sixteenths (TtfEpdFont).
+  // Counted here at half of that, the drift of a long word stays true.
+  const bool cutAdvances = driftFP && ttfFonts_.count(resolvedFontId) != 0;
+  int cutEighths = 4;
+  // One step of the pen, as drawText snaps it.
+  const auto snap = [driftFP, cutAdvances, &cutEighths](const int32_t stepFP) {
+    const int px = fp4::toPixel(stepFP);
+    if (driftFP) {
+      *driftFP += fp4::fromPixel(px) - stepFP;
+      if (cutAdvances && (cutEighths += 3) >= 8) {
+        cutEighths -= 8;
+        --*driftFP;
+      }
+    }
+    return px;
+  };
   // Advance table fast-path for SD card fonts during layout.
   // Snap each advance like drawText. Kerning/ligature data is not resident
   // during layout, so kerned-pair steps can still differ.
@@ -2438,7 +2479,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
         const int32_t advFP = shaped.advanceOr(0);
         shaped.reset();
         if (prevCp != 0) {
-          widthPx += fp4::toPixel(prevAdvanceFP) + trackingUnlessShaped(prevCp, cp, tracking, true);
+          widthPx += snap(prevAdvanceFP) + trackingUnlessShaped(prevCp, cp, tracking, true);
         }
         prevAdvanceFP = scaledGlyph::advanceFP(advFP, isSupSub, false, false);
         prevCp = cp;
@@ -2470,12 +2511,12 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
         }
       }
       if (prevCp != 0) {
-        widthPx += fp4::toPixel(prevAdvanceFP) + trackingBetween(prevCp, cp, tracking);
+        widthPx += snap(prevAdvanceFP) + trackingBetween(prevCp, cp, tracking);
       }
       prevAdvanceFP = scaledGlyph::advanceFP(advFP, isSupSub, isSmallCap, fromSmallFont);
       prevCp = cp;
     }
-    widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
+    widthPx += snap(prevAdvanceFP);  // final glyph's advance
     return widthPx;
   }
 
@@ -2526,7 +2567,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
       const auto kernFP = prevFromSmallFont == fromSmallFont
                               ? kernUnlessShaped(glyphFont, prevCp, cp, style, shapedText)
                               : 0;  // 4.4 fixed-point kern
-      widthPx += fp4::toPixel(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
+      widthPx += snap(prevAdvanceFP + kernFP) + trackingUnlessShaped(prevCp, cp, tracking, shapedText);
     }
     prevAdvanceFP =
         scaledGlyph::advanceFP(shaped.advanceOr(glyph ? glyph->advanceX : 0), isSupSub, isSmallCap, fromSmallFont);
@@ -2534,7 +2575,7 @@ int GfxRenderer::measureVisualText(const int resolvedFontId, const char* text, c
     prevCp = cp;
     prevFromSmallFont = fromSmallFont;
   }
-  widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
+  widthPx += snap(prevAdvanceFP);  // final glyph's advance
   return widthPx;
 }
 

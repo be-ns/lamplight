@@ -26,7 +26,12 @@ struct Break {
   bool hyphen;         // the line shows a hyphen at its end
   bool addsHyphen;     // ...that is not in the text
   bool tears = false;  // splits a word without a hyphen, where nothing else is possible
+  // Of the gaps before `end`, those that must keep their width when a line is squeezed. Before
+  // `start` there are rigidEnd + rigidStep of them.
+  int8_t rigidStep = 0;
+  int16_t rigidEnd = 0;
 };
+static_assert(sizeof(Break) <= 24, "a paragraph has two of these a word");
 
 // How far a line may give before it looks wrong (r = 1).
 struct Give {
@@ -36,6 +41,8 @@ struct Give {
   bool lastToo;  // the last line counts like the others, for centered text
 };
 constexpr Give justified(const float space) { return {space * 0.5f, space * 0.1f, 0.0f, false}; }
+// On a screen a gap gives up whole pixels: this is nine tenths of it, to the nearest pixel.
+constexpr int tightGap(const int gap) { return (gap * 9 + 5) / 10; }
 constexpr Give raggedRight(const float em) { return {0.0f, 0.0f, em * 2.0f, false}; }
 constexpr Give centered(const float em) { return {0.0f, 0.0f, em * 2.0f, true}; }
 
@@ -50,11 +57,11 @@ constexpr Cost TORN_WORD_COST = SPLIT_WORD_LAST_LINE_COST;
 constexpr int MAX_HYPHENS_IN_A_ROW = 2;
 
 inline Cost lineCost(const int natural, const int width, const int gaps, const Give& give, const bool hyphen,
-                     const bool lastLine) {
+                     const bool lastLine, const int rigid = 0) {
   const int spare = width - natural;
   float r = 0;
   if (spare < 0) {
-    const float shrink = static_cast<float>(gaps) * give.shrink;
+    const float shrink = static_cast<float>(gaps - rigid) * give.shrink;
     if (static_cast<float>(-spare) > shrink) return IMPOSSIBLE;
     r = static_cast<float>(-spare) / shrink;
   } else if (!lastLine || give.lastToo) {
@@ -114,6 +121,7 @@ inline std::vector<uint16_t> choose(const std::vector<Break>& breaks, const Colu
       const Break& from = breaks[a];
       if (to.end <= from.start || (to.offset != 0 && to.offset == from.offset && to.word == from.word)) continue;
       const int gaps = to.gapsEnd - from.gapsStart;
+      const int rigid = std::clamp(to.rigidEnd - from.rigidEnd - from.rigidStep, 0, gaps);
       const int natural = to.end - from.start - to.hangRight - from.hangLeft;
       // Every later line from here is longer still. The slack covers hyphens and hanging marks.
       if (a == oldest && natural > widest + widest / 2) {
@@ -125,7 +133,7 @@ inline std::vector<uint16_t> choose(const std::vector<Break>& breaks, const Colu
         const Node& start = nodes[a * layers + layer];
         if (std::min({start.cost[0], start.cost[1], start.cost[2]}) >= IMPOSSIBLE) continue;
         const int lineWidth = a == 0 ? column.first : layer + 1 < layers ? column.capWidth : column.width;
-        Cost cost = lineCost(natural, lineWidth, gaps, give, to.hyphen, lastLine);
+        Cost cost = lineCost(natural, lineWidth, gaps, give, to.hyphen, lastLine, rigid);
         if (cost >= IMPOSSIBLE) continue;
         if (halfWord) cost += SPLIT_WORD_LAST_LINE_COST;
         if (to.tears) cost += TORN_WORD_COST;

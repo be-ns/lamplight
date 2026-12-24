@@ -9,17 +9,20 @@
 #if LAMPLIGHT
 #include <Epub/LampLayout.h>
 
+#include "LampStandIn.h"
+
 namespace {
 // Lamplight draws nothing for these, whatever a font holds for them: many have no glyph, and would
 // show as the box for unknown characters, and some have a picture of the character's name.
 bool isInvisible(const uint32_t cp) { return cp >= 0x200B && lamplight::layoutOn && lamplight::drawsNothing(cp); }
 
-// A character that looks the same, for fonts without the no-break one.
-uint32_t breakingTwin(const EpdFont& font, const uint32_t cp) {
-  if (!lamplight::layoutOn) return 0;
-  if (cp == 0x2011) return '-';
-  if (cp == 0x202F) return font.hasCodepoint(0x2009) ? 0x2009 : ' ';
-  return 0;
+// One character that the font has and that reads like cp, which it lacks. Strings are changed
+// before they come here (GfxRenderer), so this is for single letters such as a drop cap.
+uint32_t standIn(const EpdFont& font, const uint32_t cp) {
+  if (!lamplight::layoutOn || !lamplight::mayHaveStandIn(cp)) return 0;
+  return lamplight::singleStandInFor(
+      cp, [](const uint32_t asked, const void* self) { return static_cast<const EpdFont*>(self)->hasCodepoint(asked); },
+      &font);
 }
 }  // namespace
 #endif
@@ -299,7 +302,7 @@ const EpdGlyph* EpdFont::getGlyph(const uint32_t cp, EpdGlyph& scratch, uint32_t
   // The turned comma uses the matching quotation-mark shape when absent.
   if (cp == 0x02BB && hasCodepoint(0x2018)) return getGlyph(0x2018, scratch, index);
 #if LAMPLIGHT
-  if (const uint32_t twin = breakingTwin(*this, cp)) return getGlyph(twin, scratch, index);
+  if (const uint32_t twin = standIn(*this, cp)) return getGlyph(twin, scratch, index);
 #endif
 
   if (cp != REPLACEMENT_GLYPH) {

@@ -2,7 +2,7 @@
 
 Screen: Reader page  
 Level: Minor  
-State: open
+State: fixed
 
 ## Steps
 
@@ -26,3 +26,7 @@ Test: `test_t06_text.Books.test_no_lone_line_after_a_page_with_a_drop_cap` in `t
 ## Where to look
 
 `ChapterHtmlSlimParser::linesToCarry` leaves out paragraphs with a drop cap. That is right for the lines beside the cap, not for the lines below it.
+
+## Fix
+
+The lines below the letter now break like any other lines, so one of them goes along with the last line. The lines beside the letter only move with it: a paragraph of those lines and one more goes to the next page whole, with its heading.

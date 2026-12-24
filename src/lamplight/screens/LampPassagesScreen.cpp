@@ -101,12 +101,16 @@ void LampPassagesScreen::chosen(const int place, const StrId item) {
     // "Keep it" takes the place of "Remove", so that a second touch by accident removes nothing.
     showMenu(place, rowRect(place), {StrId::STR_LAMP_REMOVE_FOR_GOOD, StrId::STR_LAMP_KEEP_IT});
   } else if (item == StrId::STR_LAMP_REMOVE_FOR_GOOD) {
+    bool removed = false;
     {
       RenderLock lock;
-      CLIPPINGS.removeClippingAt(index);
+      removed = CLIPPINGS.removeClippingAt(index);
+      if (!removed) lamplight::saves::said();
       sort();
     }
     loadPage(page);
+    // It is still in the list. Without a word that would look like a touch that missed.
+    if (!removed) say(tr(STR_LAMP_NOT_SAVED));
   }
 }
 

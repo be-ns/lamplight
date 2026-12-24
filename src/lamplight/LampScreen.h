@@ -4,6 +4,7 @@
 
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <LampSaves.h>
 
 #include <atomic>
 #include <initializer_list>
@@ -72,6 +73,8 @@ class LampScreen : public Activity {
   HalDisplay::RefreshMode refresh = HalDisplay::FAST_REFRESH;
   GfxRenderer::Orientation orientationBelow = GfxRenderer::Orientation::Portrait;
   std::atomic<bool> shown{false};  // else a touch was meant for the screen before
+  // The card did not take a save: said once over the foot of the screen, and no touch waits for it.
+  lamplight::saves::Notice saveNotice;
 };
 
 #endif

@@ -34,6 +34,10 @@ void utf8ComposeNfcInPlace(char* buffer);
 // saves.
 uint32_t utf8DecomposedBase(uint32_t cp);
 
+// One step of that decomposition with its mark ("é" -> "e" and U+0301). False when cp has none.
+// A linear scan of the same table.
+bool utf8DecomposePair(uint32_t cp, uint32_t& base, uint32_t& mark);
+
 // Truncate a raw char buffer to the last complete UTF-8 codepoint boundary.
 // Returns the new length (<= len). If the buffer ends mid-sequence, the
 // incomplete trailing bytes are excluded.
