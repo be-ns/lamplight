@@ -1,4 +1,8 @@
-"""Checks a card folder before it goes to the reader: catalogs, file names, limits and every EPUB."""
+"""Checks a card folder before it goes to the reader: fonts, catalogs, file names, limits and every EPUB.
+
+A check has to answer with sentences, whatever is wrong. So where it reads files that may be damaged
+in any way, it catches every kind of error.
+"""
 
 import io
 import json
@@ -10,37 +14,63 @@ from posixpath import splitext
 from urllib.parse import unquote
 
 import lxml.etree
+from fontTools.ttLib import TTFont
 from PIL import Image
 
-from . import catalog, sheet
+from . import catalog, epub, sheet
 from .archive import REPORT
 from .body import words_in
-from .lesson import IDEA_WORDS, SECTIONS
+from .files import in_order
+from .lesson import IDEA_WORDS, SECTIONS, page_name
 from .words import NAME_LIMIT, count, plain, tag, within
 
 KINDS = {"issue", "special", "notes", "lessons"}
 FORMATS = {".jpg": "JPEG", ".png": "PNG"}
+FAMILIES = ("LamplightDay", "LamplightNight", "LamplightDisplay")  # The reader has nothing to replace these with.
 
 
 def check(card: Path) -> list[str]:
     """Everything that is wrong, as plain sentences. An empty list means the card is good."""
     sources = [folder.parent for folder in sorted(card.glob("*/.catalog"))]
-    found = [] if sources else [f"no catalog in {card}"]
+    if not sources:
+        return [f"no catalog in {card}"]
+    found = _fonts(card / ".fonts")
     for source in sources:
         found += _source(source)
     return found + _report(card)
 
 
-def _load(path: Path, found: list[str]) -> dict:
-    """A catalog file as the reader would accept it, or an empty one."""
+def _fonts(folder: Path) -> list[str]:
+    there = {path.stem for path in folder.glob("*/*.ttf")}
+    found = [f"the font {name} is not in .fonts. Run python3 -m press fonts" for name in FAMILIES
+             if f"{name}-Regular" not in there]
+    for path in sorted(folder.glob("*/*.ttf")):
+        if not path.name.startswith("."):
+            found += [f"{path.name}: {line}" for line in _font(path.read_bytes())]
+    return found
+
+
+def _font(data: bytes) -> list[str]:
+    try:
+        with TTFont(io.BytesIO(data)) as font:
+            return [] if font.getBestCmap() and len(font["glyf"].glyphs) > 1 else ["the font is empty"]
+    except Exception:
+        return ["the font can't be read"]
+
+
+def _load(path: Path, items: str, found: list[str]) -> dict:
+    """A catalog file as the reader would accept it, with its list of `items`, or an empty one."""
     try:
         data = path.read_bytes()
         value = json.loads(data)
         if len(data) > catalog.BYTES:
             found.append(f"{path.name} is {len(data)} bytes, more than {catalog.BYTES}")
-        if value["version"] == catalog.VERSION:
+        if value["version"] != catalog.VERSION:
+            found.append(f"{path.name} has version {value['version']}")
+        elif not isinstance(value[items], list):
+            found.append(f"{path.name} has no list of {items}")
+        else:
             return value
-        found.append(f"{path.name} has version {value['version']}")
     except (OSError, ValueError, KeyError, TypeError) as error:
         found.append(f"{path.name} can't be read: {error!r}")
     return {}
@@ -54,8 +84,10 @@ def _fields(item, expected: dict, name: str) -> list[str]:
 
 def _source(source: Path) -> list[str]:
     found: list[str] = []
-    index = _load(source / ".catalog" / "index.json", found)
+    index = _load(source / ".catalog" / "index.json", "issues", found)
     issues, listed, total = index.get("issues", []), {source / ".catalog" / "index.json"}, 0
+    keys = [str(issue.get("key")) for issue in issues if isinstance(issue, dict)]
+    found += [f"{key} is listed {keys.count(key)} times" for key in dict.fromkeys(keys) if keys.count(key) > 1]
     for issue in issues:
         wrong = _fields(issue, catalog.ISSUE_FIELDS, "an entry in index.json")
         if wrong:
@@ -64,7 +96,7 @@ def _source(source: Path) -> list[str]:
         key = issue["key"]
         path = source / ".catalog" / f"{key}.json"
         listed.add(path)
-        part = _load(path, found)
+        part = _load(path, "pieces", found)
         pieces = part.get("pieces", [])
         bad = [line for piece in pieces for line in _fields(piece, catalog.PIECE_FIELDS, f"a piece in {path.name}")]
         found += bad
@@ -86,15 +118,17 @@ def _source(source: Path) -> list[str]:
             found.append(f"the pieces of {key} are not in order")
         folder = source if key == "all" else source / key
         for piece in pieces:
-            listed.add(folder / piece["file"])
-            found += [f"{key}, {piece['file']}: {line}" for line in _piece(folder / piece["file"], piece, issue["kind"])]
+            path = folder / piece["file"]
+            listed.add(path)
+            found += [f"{key}, {path.name}: {line}" for line in _piece(path, piece, issue["kind"])]
     numbers = [int(issue["key"]) for issue in issues if isinstance(issue, dict) and issue.get("kind") == "issue"
                and str(issue.get("key")).isdigit()]
     if numbers != sorted(numbers, reverse=True):
         found.append("the issues are not listed from the newest")
     if total > catalog.PIECES:
         found.append(f"{source.name} has {total} pieces, more than {catalog.PIECES}")
-    extra = [path for path in sorted(source.rglob("*")) if path.is_file() and path not in listed]
+    books, catalogs = in_order(source)  # Only what `load` would copy matters.
+    extra = [path for path in books + catalogs if path not in listed]
     return [f"{source.name}: {line}" for line in found + [f"{path.name} is in no catalog" for path in extra]]
 
 
@@ -118,9 +152,11 @@ def _piece(path: Path, piece: dict, kind: str) -> list[str]:
             date.fromisoformat(piece[key] or "2000-01-01")
         except ValueError:
             found.append(f"{key} is not a date: {piece[key]}")
+    if not piece["published"]:
+        found.append("it has no date of publication")
     try:
         return found + _epub(path, piece, kind)
-    except (OSError, KeyError, ValueError, zipfile.BadZipFile, lxml.etree.XMLSyntaxError) as error:
+    except Exception as error:
         return found + [f"the EPUB can't be read: {error!r}"]
 
 
@@ -140,22 +176,30 @@ def _epub(path: Path, piece: dict, kind: str) -> list[str]:
     names = [item.get("href") for item in items.values()]
     for name in sorted({*names} ^ {*parts} - {"mimetype", "META-INF/container.xml", "content.opf"}):
         found.append(f"{name} is not both in the EPUB and on its list")
+    found += [f"{item.get('href')} is said to be {item.get('media-type')}" for item in items.values()
+              if item.get("media-type") != epub.TYPES.get(splitext(item.get("href"))[1])]
     if plain(next(package.iter("{*}title"))) != " ".join(piece["title"].split()):
         found.append("the EPUB has another title")
     pages = {(name := items[ref.get("idref")].get("href")): lxml.etree.fromstring(parts[name])
              for ref in package.iter("{*}itemref")}
     nav = next(item.get("href") for item in items.values() if item.get("properties") == "nav")
-    found += _links({**pages, nav: lxml.etree.fromstring(parts[nav])}, parts)
+    contents = lxml.etree.fromstring(parts[nav])
+    if [link.get("href") for link in contents.iter("{*}a")] != list(pages):
+        found.append("the table of contents doesn't list the pages")
+    found += _links({**pages, nav: contents}, parts)
     for name, data in parts.items():
         if name.endswith(".css"):
             found += [f"the firmware doesn't know {line}" for line in sheet.problems(data.decode())]
+            found += [] if data.strip() else ["the style sheet is empty"]
+        if name.endswith(".ttf"):
+            found += [f"{name}: {line}" for line in _font(data)]
         if splitext(name)[1] in FORMATS:
             found += [f"{name}: {line}" for line in _picture(data, FORMATS[splitext(name)[1]])]
     order = list(pages)
     if order[0] != "opener.xhtml" or not pages[order[0]].xpath("//*[@class='opener']"):
         found.append("the first page is not the opener")
     if kind == "lessons":
-        words = sum(words_in(page) for page in list(pages.values())[1:])
+        words = sum(words_in(page) for name, page in list(pages.items())[1:] if name != "sources.xhtml")
         found += _lesson(pages)
     else:
         words = words_in(pages["text.xhtml"])
@@ -171,7 +215,9 @@ def _epub(path: Path, piece: dict, kind: str) -> list[str]:
 
 def _links(pages: dict, parts: dict) -> list[str]:
     found = []
-    ids = {(name, node.get("id")) for name, page in pages.items() for node in page.iter() if node.get("id")}
+    every = [(name, node.get("id")) for name, page in pages.items() for node in page.iter() if node.get("id")]
+    ids = {*every}
+    found += [f"{name} has the id {given} twice" for name, given in sorted(ids) if every.count((name, given)) > 1]
     for name, page in pages.items():
         for node in page.iter("{*}a", "{*}img", "{*}link"):
             target, _, anchor = unquote(node.get("href") or node.get("src") or "").partition("#")
@@ -191,7 +237,7 @@ def _picture(data: bytes, expected: str) -> list[str]:
     try:
         picture = Image.open(io.BytesIO(data))
         picture.load()
-    except (OSError, SyntaxError, Image.DecompressionBombError):
+    except Exception:
         return ["the picture can't be read"]
     if picture.format != expected:
         found.append(f"is really a {picture.format}")
@@ -205,8 +251,8 @@ def _picture(data: bytes, expected: str) -> list[str]:
 
 
 def _lesson(pages: dict) -> list[str]:
-    names = [name.lower().replace(" ", "-") + ".xhtml" for name in SECTIONS]
-    if list(pages)[1:] != names:
+    names = [f"{page_name(name)}.xhtml" for name in SECTIONS]
+    if list(pages)[1:] not in (names, [*names, "sources.xhtml"]):
         return ["the lesson's pages are not " + ", ".join(SECTIONS)]
     words = count(plain(pages["idea.xhtml"].find(".//{*}body"))) - 1  # Without the heading.
     return [f"the idea has {words} words, more than {IDEA_WORDS}"] if words > IDEA_WORDS else []
@@ -221,5 +267,5 @@ def _report(card: Path) -> list[str]:
         entries = [entry for entry in json.loads(path.read_bytes())["articles"] if entry["status"] == "built"]
         return [f"{entry['title']}: {entry['epub_words']} words, the page has {entry['page_words']}"
                 for entry in entries if not within(entry["epub_words"], entry["page_words"])]
-    except (ValueError, KeyError, TypeError) as error:
+    except Exception as error:
         return [f"{REPORT} can't be read: {error!r}"]

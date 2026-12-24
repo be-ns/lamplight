@@ -1,6 +1,7 @@
 """The commands. Run from tools/: python3 -m press archive"""
 
 import argparse
+import contextlib
 import sys
 from pathlib import Path
 
@@ -29,11 +30,38 @@ def arguments(args: list[str] | None = None) -> argparse.Namespace:
     way = load.add_mutually_exclusive_group(required=True)
     way.add_argument("--usb", type=Path, metavar="PATH", help="where the reader's card is mounted")
     way.add_argument("--wifi", action="store_true", help="use the reader's file transfer screen")
+    load.add_argument("--any-folder", action="store_true", help="for --usb: the folder need not look like a card")
     load.add_argument("--host", default="crosspoint.local", help="the reader's address, for --wifi")
     return parser.parse_args(args)
 
 
 def run(options: argparse.Namespace) -> None:
+    from . import files
+
+    folders = [options.card, *([options.cache] if "cache" in options else [])]
+    for folder in folders:
+        if files.git_would_take(folder):
+            sys.exit(f"{folder} is in a git repository that doesn't ignore it, so articles could be committed. "
+                     "Pick a folder outside it, or one that .gitignore names.")
+    if options.command in ("check", "load") and not options.card.is_dir():
+        sys.exit(f"{options.card} is not a folder.")
+    try:
+        if options.command == "check":
+            return work(options)
+        with contextlib.ExitStack() as held:
+            for folder in {folder.resolve() for folder in folders}:
+                try:
+                    held.enter_context(files.only_one(folder))
+                except BlockingIOError:
+                    sys.exit(f"Another press is working in {folder}. Wait until it is done.")
+            work(options)
+    except OSError as error:
+        sys.exit(f"Stopped. {error}\nRun the command again when that is solved. What is built stays.")
+    except KeyboardInterrupt:
+        sys.exit("Stopped. Run the command again to go on from here.")
+
+
+def work(options: argparse.Namespace) -> None:
     if options.command == "fonts":
         from . import fonts
         for path in fonts.build(options.card / ".fonts", Path.home() / ".cache" / "lamplight"):
@@ -48,14 +76,12 @@ def run(options: argparse.Namespace) -> None:
             sys.exit(f"There are no fonts in {options.card / '.fonts'}. Run python3 -m press fonts first.")
     if options.command in ("archive", "sync"):
         fetcher = fetch.Fetcher(options.cache, magazine.SITE)
-        work = archive.Archive(options.card, fetcher, options.cache / "redraws")
+        press = archive.Archive(options.card, fetcher, options.cache / "redraws")
         try:
-            work.run(fresh=options.command == "sync")
+            press.run(fresh=options.command == "sync")
         except fetch.Stop as stop:
             sys.exit(f"Stopped. {stop}\nRun the command again later. What is built stays.")
-        except KeyboardInterrupt:
-            sys.exit("Stopped. Run the command again to go on from here.")
-        print(f"{work.built} articles are built, {work.missing} are not. See {options.card / archive.REPORT}")
+        print(f"{press.built} articles are built, {press.missing} are not. See {options.card / archive.REPORT}")
     elif options.command == "lesson":
         try:
             print(lesson.build(options.file, options.card))
@@ -70,7 +96,7 @@ def run(options: argparse.Namespace) -> None:
             return
         try:
             if options.usb:
-                load.usb(options.card, options.usb)
+                load.usb(options.card, options.usb, any_folder=options.any_folder)
             else:
                 load.wifi(options.card, options.host)
         except load.LoadError as error:
