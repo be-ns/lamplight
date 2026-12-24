@@ -34,13 +34,17 @@ bool lightDirty = false;
 Channel* channelOf(uint8_t pin) {
   return pin == PIN_LIGHT_COOL ? &light[0] : pin == PIN_LIGHT_WARM ? &light[1] : nullptr;
 }
+uint64_t lightChangedUs = 0;
 void lightChanged() {
+  lightChangedUs = nowUs();
   if (lightDirty) return;
   lightDirty = true;
   at(nowUs(), flushLight);  // the two channels change together: one event
 }
 void callPlain(void* fn) { reinterpret_cast<void (*)()>(fn)(); }
 }  // namespace
+
+uint64_t lightLastActivityUs() { return lightChangedUs; }
 
 void flushLight() {
   if (!lightDirty) return;

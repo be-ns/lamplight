@@ -127,7 +127,8 @@ void run(const Line& l) {
     const uint64_t start = nowUs();
     for (;;) {
       // Nothing on the panel yet means the firmware is still starting.
-      const uint64_t last = std::max({start, panelLastActivityUs(), cardLastActivityUs()});
+      // Night fades the light first and draws after.
+      const uint64_t last = std::max({start, panelLastActivityUs(), cardLastActivityUs(), lightLastActivityUs()});
       if (panelLastActivityUs() && nowUs() >= last + QUIET) break;
       if (nowUs() >= start + IDLE_LIMIT) {
         fail("line " + std::to_string(l.number) + ": still drawing or reading after three minutes");

@@ -73,7 +73,7 @@ void onAlarm(int) {
   _exit(static_cast<int>(Exit::Hung));
 }
 
-void onCrash(int signal) {
+[[maybe_unused]] void onCrash(int signal) {
   printTrace("lampsim: the firmware crashed here:\n");
   ::signal(signal, SIG_DFL);
   raise(signal);

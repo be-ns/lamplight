@@ -48,7 +48,7 @@ One command a line, `#` starts a comment. Coordinates are pixels of the upright 
 | Command | |
 | --- | --- |
 | `wait MS` | let time pass |
-| `idle` | wait until the panel and the card have been quiet for 400 ms |
+| `idle` | wait until the panel, the light and the card have been quiet for 400 ms |
 | `tap X Y` | touch for 60 ms |
 | `hold X Y MS` | touch and hold |
 | `drag X1 Y1 X2 Y2 MS` | swipe or drag |

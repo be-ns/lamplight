@@ -88,6 +88,7 @@ void setButton(int pin, bool pressed);
 void inputLevelChanged(int pin, int level);  // fires attached interrupts
 int outputLevel(int pin);
 void flushLight();  // write out a pending frontlight event
+uint64_t lightLastActivityUs();
 
 // --- chips.cpp ---
 void touchSet(bool down, int x, int y);  // portrait pixels
