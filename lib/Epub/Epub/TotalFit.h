@@ -4,7 +4,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
+#include <memory>
+#include <new>
 #include <vector>
 
 // Knuth-Plass line breaking: picks the breaks that make the whole paragraph
@@ -31,51 +32,78 @@ struct Give {
   float stretch;  // pixels per gap
   float shrink;
   float ragged;  // pixels a line may simply fall short, for ragged right
+  bool lastToo;  // the last line counts like the others, for centered text
 };
-constexpr Give justified(const float space) { return {space * 0.5f, space * 0.1f, 0.0f}; }
-constexpr Give raggedRight(const float em) { return {0.0f, 0.0f, em * 2.0f}; }
+constexpr Give justified(const float space) { return {space * 0.5f, space * 0.1f, 0.0f, false}; }
+constexpr Give raggedRight(const float em) { return {0.0f, 0.0f, em * 2.0f, false}; }
+constexpr Give centered(const float em) { return {0.0f, 0.0f, em * 2.0f, true}; }
 
+// Costs are whole numbers, so that one bad line can't round away the lines after it.
+using Cost = int64_t;
+constexpr Cost IMPOSSIBLE = INT64_MAX / 4;
 constexpr float HYPHEN_PENALTY = 50.0f;
-constexpr float DOUBLE_HYPHEN_COST = 3000.0f * 3000.0f;
-constexpr float SPLIT_WORD_LAST_LINE_COST = 1e12f;
+constexpr float HOPELESS = 1e5f;  // reached at r = 10; from there a line's cost grows slowly
+constexpr Cost DOUBLE_HYPHEN_COST = Cost{3000} * 3000;
+constexpr Cost SPLIT_WORD_LAST_LINE_COST = 1'000'000'000'000;
 constexpr int MAX_HYPHENS_IN_A_ROW = 2;
 
-inline float lineCost(const int natural, const int width, const int gaps, const Give& give, const bool hyphen,
-                      const bool lastLine) {
+inline Cost lineCost(const int natural, const int width, const int gaps, const Give& give, const bool hyphen,
+                     const bool lastLine) {
   const int spare = width - natural;
   float r = 0;
   if (spare < 0) {
     const float shrink = static_cast<float>(gaps) * give.shrink;
-    if (static_cast<float>(-spare) > shrink) return std::numeric_limits<float>::infinity();
-    r = static_cast<float>(spare) / shrink;
-  } else if (!lastLine) {
+    if (static_cast<float>(-spare) > shrink) return IMPOSSIBLE;
+    r = static_cast<float>(-spare) / shrink;
+  } else if (!lastLine || give.lastToo) {
     // A line of one word can't stretch: price it as if it had a sliver of a gap.
     r = static_cast<float>(spare) / (std::max(static_cast<float>(gaps), 0.25f) * give.stretch + give.ragged);
   }
-  const float base = 1.0f + 100.0f * std::fabs(r * r * r) + (hyphen ? HYPHEN_PENALTY : 0.0f);
-  return base * base;
+  float badness = 100.0f * r * r * r;
+  if (badness > HOPELESS) badness = HOPELESS + 1000.0f * (r - 10.0f);
+  const float base = 1.0f + badness + (hyphen ? HYPHEN_PENALTY : 0.0f);
+  return static_cast<Cost>(base * base);
 }
+
+struct Column {
+  int first;         // width of the first line, after its indent
+  int width;         // of every line that follows...
+  int capLines = 0;  // ...but the first capLines stand beside a drop cap
+  int capWidth = 0;
+};
 
 // breaks[0] is the paragraph's start and breaks.back() its end. hyphensBefore
 // counts the hyphenated lines just above, when the paragraph is set in parts.
 // Returns the indices of the chosen breaks after the start, or nothing when some
 // line can't be set, and the caller should use its ordinary breaker.
-inline std::vector<uint16_t> choose(const std::vector<Break>& breaks, const int firstWidth, const int width,
-                                    const Give& give, const int hyphensBefore = 0) {
-  constexpr float INF = std::numeric_limits<float>::infinity();
+inline std::vector<uint16_t> choose(const std::vector<Break>& breaks, const Column& column, const Give& give,
+                                    const int hyphensBefore = 0) {
   constexpr uint16_t NONE = UINT16_MAX;
   constexpr int RUNS = MAX_HYPHENS_IN_A_ROW + 1;
+  // The best way to end a line at one break, by hyphenated lines in a row ending here.
   struct Node {
-    float cost[RUNS];     // by hyphenated lines in a row ending here
-    uint16_t from[RUNS];  // previous break
-    uint8_t fromRun[RUNS];
+    Cost cost[RUNS] = {IMPOSSIBLE, IMPOSSIBLE, IMPOSSIBLE};
+    uint16_t from[RUNS] = {NONE, NONE, NONE};  // previous break
+    uint8_t fromState[RUNS] = {};              // its layer * RUNS + run
   };
   const size_t count = breaks.size();
-  if (count < 2 || count >= NONE) return {};
-  std::vector<Node> nodes(count, Node{{INF, INF, INF}, {NONE, NONE, NONE}, {0, 0, 0}});
+  if (count < 2 || count >= NONE || column.capLines > 20) return {};
+  // Beside a drop cap the width depends on the line, so every break has a node for each line
+  // number up to capLines. The last of them stands for all lines below the cap.
+  const size_t layers = column.capLines + 1;
+  const std::unique_ptr<Node[]> nodes(new (std::nothrow) Node[count * layers]);
+  if (!nodes) return {};
   nodes[0].cost[std::clamp(hyphensBefore, 0, MAX_HYPHENS_IN_A_ROW)] = 0;
-  const uint16_t lastWord = breaks.back().word;
 
+  // A last line that starts in or after this word, at a hyphen, is only a part of a word.
+  uint16_t lastWord = 0;
+  for (size_t b = count - 1; b-- > 1;) {
+    if (breaks[b].offset != 0) continue;
+    lastWord = breaks[b].word;
+    break;
+  }
+
+  const int widest = std::max({column.first, column.width, column.capLines > 0 ? column.capWidth : 0});
   size_t oldest = 0;  // breaks before this one are too far back for any later line
   for (size_t b = 1; b < count; ++b) {
     const Break& to = breaks[b];
@@ -85,37 +113,55 @@ inline std::vector<uint16_t> choose(const std::vector<Break>& breaks, const int 
       if (to.end <= from.start) continue;
       const int gaps = to.gapsEnd - from.gapsStart;
       const int natural = to.end - from.start - to.hangRight - from.hangLeft;
-      const int lineWidth = a == 0 ? firstWidth : width;
-      float cost = lineCost(natural, lineWidth, gaps, give, to.hyphen, lastLine);
-      if (std::isinf(cost)) {
-        // Every later line from here is longer still. The slack covers hyphens and hanging marks.
-        if (a == oldest && natural > lineWidth + lineWidth / 2) ++oldest;
+      // Every later line from here is longer still. The slack covers hyphens and hanging marks.
+      if (a == oldest && natural > widest + widest / 2) {
+        ++oldest;
         continue;
       }
-      if (lastLine && from.offset != 0 && from.word + 1 == lastWord) cost += SPLIT_WORD_LAST_LINE_COST;
-      for (int run = 0; run < RUNS; ++run) {
-        if (std::isinf(nodes[a].cost[run])) continue;
-        const int newRun = to.hyphen ? run + 1 : 0;
-        if (newRun >= RUNS) continue;
-        const float total = nodes[a].cost[run] + cost + (newRun == 2 ? DOUBLE_HYPHEN_COST : 0.0f);
-        if (total < nodes[b].cost[newRun]) {
-          nodes[b].cost[newRun] = total;
-          nodes[b].from[newRun] = static_cast<uint16_t>(a);
-          nodes[b].fromRun[newRun] = static_cast<uint8_t>(run);
+      const bool halfWord = lastLine && from.offset != 0 && from.word >= lastWord;
+      for (size_t layer = 0; layer < layers; ++layer) {
+        const Node& start = nodes[a * layers + layer];
+        if (std::min({start.cost[0], start.cost[1], start.cost[2]}) >= IMPOSSIBLE) continue;
+        const int lineWidth = a == 0 ? column.first : layer + 1 < layers ? column.capWidth : column.width;
+        Cost cost = lineCost(natural, lineWidth, gaps, give, to.hyphen, lastLine);
+        if (cost >= IMPOSSIBLE) continue;
+        if (halfWord) cost += SPLIT_WORD_LAST_LINE_COST;
+        Node& finish = nodes[b * layers + std::min(layer + 1, layers - 1)];
+        for (int run = 0; run < RUNS; ++run) {
+          const int newRun = to.hyphen ? run + 1 : 0;
+          if (start.cost[run] >= IMPOSSIBLE || newRun >= RUNS) continue;
+          const Cost total = start.cost[run] + cost + (newRun == 2 ? DOUBLE_HYPHEN_COST : 0);
+          if (total < finish.cost[newRun]) {
+            finish.cost[newRun] = total;
+            finish.from[newRun] = static_cast<uint16_t>(a);
+            finish.fromState[newRun] = static_cast<uint8_t>(layer * RUNS + run);
+          }
         }
       }
     }
   }
 
-  const Node& end = nodes.back();
-  int run = static_cast<int>(std::min_element(end.cost, end.cost + RUNS) - end.cost);
-  if (std::isinf(end.cost[run])) return {};
+  size_t layer = 0;
+  int run = 0;
+  Cost best = IMPOSSIBLE;
+  for (size_t l = 0; l < layers; ++l) {
+    for (int r = 0; r < RUNS; ++r) {
+      const Cost cost = nodes[(count - 1) * layers + l].cost[r];
+      if (cost >= best) continue;
+      best = cost;
+      layer = l;
+      run = r;
+    }
+  }
+  if (best >= IMPOSSIBLE) return {};
   std::vector<uint16_t> chosen;
   for (size_t at = count - 1; at != 0;) {
     chosen.push_back(static_cast<uint16_t>(at));
-    const uint16_t previous = nodes[at].from[run];
-    run = nodes[at].fromRun[run];
-    at = previous;
+    const Node& node = nodes[at * layers + layer];
+    at = node.from[run];
+    const uint8_t state = node.fromState[run];
+    layer = state / RUNS;
+    run = state % RUNS;
   }
   std::reverse(chosen.begin(), chosen.end());
   return chosen;

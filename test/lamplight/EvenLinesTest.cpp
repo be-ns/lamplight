@@ -5,13 +5,23 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "AlegreyaAdvances.h"
+
+// Refuses the blocks that ParsedText keeps its words in.
+static bool refuseWordStore = false;
+void* operator new[](const size_t size, const std::nothrow_t&) noexcept {
+  return refuseWordStore && size == 2048 ? nullptr : malloc(size);
+}
+void operator delete[](void* block) noexcept { free(block); }
+void operator delete[](void* block, size_t) noexcept { free(block); }
 
 namespace {
 
@@ -58,7 +68,9 @@ struct Page {
     Hyphenator::setPreferredLanguage("en");
     renderer.fontLineHeights[0] = 31;
     renderer.spaceAdvance = 6;
-    renderer.glyphAdvance = [](const uint32_t cp) { return ALEGREYA_15PT.count(cp) ? ALEGREYA_15PT.at(cp) : 15; };
+    renderer.glyphAdvance = [](const uint32_t cp) {
+      return cp == ' ' ? 6 : ALEGREYA_15PT.count(cp) ? ALEGREYA_15PT.at(cp) : 15;
+    };
     style.alignment = CssTextAlign::Justify;
     style.textIndentDefined = true;
   }
@@ -241,7 +253,7 @@ TEST(EvenLines, NothingIsLostWhenAParagraphIsSetInParts) {
 TEST(EvenLines, NarrowColumnsAreRaggedWithPlainSpaces) {
   Page page;
   auto parsed = page.paragraph(PROSE[2]);
-  parsed->setRaggedIfNarrow(page.renderer, 0, 300);
+  parsed->setRaggedIfNarrow(ParsedText::narrowestJustified(page.renderer, 0), 300);
   page.set(*parsed, 300);
   for (const auto& line : page.lines) {
     EXPECT_LE(line.right(), 300);
@@ -253,7 +265,7 @@ TEST(EvenLines, NarrowColumnsAreRaggedWithPlainSpaces) {
 TEST(EvenLines, FifteenPointAtFullWidthStaysJustified) {
   Page page;
   auto parsed = page.paragraph(PROSE[2]);
-  parsed->setRaggedIfNarrow(page.renderer, 0, WIDTH);
+  parsed->setRaggedIfNarrow(ParsedText::narrowestJustified(page.renderer, 0), WIDTH);
   EXPECT_EQ(parsed->getBlockStyle().alignment, CssTextAlign::Justify);
 }
 
@@ -263,6 +275,180 @@ TEST(EvenLines, AWordWiderThanTheLineStillGetsSet) {
       "See https://example.org/a/very/long/address/that/does/not/fit/on/any/line/of/this/page for more.";
   page.set(*page.paragraph(text));
   EXPECT_EQ(letters(page.lines), letters(text));
+}
+
+// Found in review: one hopeless line used to cost so much that nothing after it counted.
+TEST(EvenLines, OneBadLineDoesNotSpoilTheRest) {
+  const std::string rest =
+      "and then read the rest of the story, which goes on for a good while and tells how the old lighthouse keeper "
+      "came down to the harbour every evening to count the boats as they came home from the fishing grounds.";
+  const auto widestBelow = [](const Page& page, const size_t line) {
+    int widest = 0;
+    for (size_t i = line; i + 1 < page.lines.size(); ++i) {
+      for (const int gap : gapsOf(page.lines[i])) widest = std::max(widest, gap);
+    }
+    return widest;
+  };
+  Page plain;
+  plain.set(*plain.paragraph(rest));
+  Page page;
+  page.set(*page.paragraph("See 3141592653589793238462643383 " + rest));
+  EXPECT_LE(widestBelow(page, 2), widestBelow(plain, 0) + 2);
+}
+
+TEST(EvenLines, AddressesBreakWithoutAHyphen) {
+  for (int width = 200; width <= WIDTH; width += 2) {
+    Page page;
+    const std::string address = "https://www.example.org/notes/the_long_way/round.html?page=12#end";
+    page.set(*page.paragraph("The whole story is at " + address + " for those who want it."), width);
+    std::string text;
+    for (const Line& line : page.lines) {
+      for (const auto& word : line.words) text += word;
+      for (const int gap : gapsOf(line)) EXPECT_LE(gap, 6 * 7) << width;
+    }
+    EXPECT_NE(text.find(address), std::string::npos) << width << ": " << text;
+  }
+}
+
+// Found in review: a full stop in another style, or a note mark, hid the word it belongs to.
+TEST(EvenLines, TheLastLineIsNeverHalfAWord) {
+  const std::string start =
+      "He looked up from the table and said that the whole affair had been, from the first day to the very last one, "
+      "entirely ";
+  int checked = 0;
+  for (const char* word : {"representative", "characteristically", "extraordinary", "communication", "incomprehensible",
+                           "understanding", "disappointment"}) {
+    for (int width = 380; width <= WIDTH; ++width) {
+      for (const char* tail : {"", ".", "12"}) {
+        Page page;
+        auto parsed = page.paragraph(start + word);
+        if (*tail) parsed->addWord(tail, EpdFontFamily::REGULAR, false, true);
+        page.set(*parsed, width);
+        const Line& above = page.lines[page.lines.size() - 2];
+        EXPECT_FALSE(endsWithHyphen(above) && gapsOf(page.lines.back()).empty())
+            << word << tail << " at " << width << ": " << page.lines.back().words.front();
+        ++checked;
+      }
+    }
+  }
+  EXPECT_EQ(checked, 7 * 45 * 3);
+}
+
+TEST(EvenLines, NoBreakSpacesAreAsWideAsTheOthers) {
+  for (int width = 380; width <= 460; ++width) {
+    Page page;
+    auto parsed = page.paragraph("The distance from here to the coast is about 200");
+    parsed->addWord(" ", EpdFontFamily::REGULAR, false, true);
+    parsed->addWord("km", EpdFontFamily::REGULAR, false, true);
+    std::istringstream in("and the road takes a long way round by the hills before it gets to the sea and the harbour");
+    std::string word;
+    while (in >> word) parsed->addWord(word, EpdFontFamily::REGULAR);
+    page.set(*parsed, width);
+    for (const Line& line : page.lines) {
+      for (size_t i = 1; i + 1 < line.words.size(); ++i) {
+        if (line.words[i] == " ") EXPECT_GE(line.x[i + 1] - line.x[i - 1] - line.width[i - 1], 6) << width;
+      }
+    }
+  }
+}
+
+// Wide faces reach 32 letters later than Alegreya does.
+TEST(EvenLines, RaggedStartsAtThirtyTwoLettersInAnyFace) {
+  Page page;
+  const auto alegreya = page.renderer.glyphAdvance;
+  page.renderer.glyphAdvance = [alegreya](const uint32_t cp) { return alegreya(cp) * 118 / 100; };
+  auto parsed = page.paragraph(PROSE[2]);
+  parsed->setRaggedIfNarrow(ParsedText::narrowestJustified(page.renderer, 0), WIDTH);
+  EXPECT_EQ(parsed->getBlockStyle().alignment, CssTextAlign::Left);
+  parsed = page.paragraph(PROSE[2]);
+  parsed->setRaggedIfNarrow(ParsedText::narrowestJustified(page.renderer, 0), WIDTH * 118 / 100);
+  EXPECT_EQ(parsed->getBlockStyle().alignment, CssTextAlign::Justify);
+}
+
+// Such a word used to send the whole paragraph to a breaker that does not count hyphens.
+TEST(EvenLines, AWordWiderThanTheLineKeepsTheRules) {
+  for (int width = 380; width <= WIDTH; width += 4) {
+    Page page;
+    const std::string text = std::string(PROSE[0]) + " Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbau " +
+                             PROSE[2] + " " + PROSE[1];
+    page.set(*page.paragraph(text), width);
+    EXPECT_EQ(letters(page.lines), letters(text));
+    int run = 0;
+    for (const Line& line : page.lines) {
+      run = endsWithHyphen(line) ? run + 1 : 0;
+      EXPECT_LE(run, 2) << width;
+    }
+  }
+}
+
+// The lines beside a drop cap are chosen together with the wide ones below.
+TEST(EvenLines, LinesBesideADropCapAreChosenWithTheRest) {
+  std::vector<int> widest;
+  for (const char* text : PROSE) {
+    for (int narrow = 310; narrow < 350; narrow += 2) {
+      Page page;
+      auto parsed = page.paragraph(text);
+      parsed->suppressFirstLineIndent();
+      parsed->setWidthBelow(WIDTH);
+      page.set(*parsed, narrow, 3);
+      for (const Line& line : page.lines) {
+        const auto gaps = gapsOf(line);
+        widest.push_back(gaps.empty() ? narrow : *std::max_element(gaps.begin(), gaps.end()));
+      }
+      if (!parsed->isEmpty()) page.set(*parsed);
+      EXPECT_EQ(letters(page.lines), letters(std::string(text)));
+    }
+  }
+  const auto wide = std::count_if(widest.begin(), widest.end(), [](const int gap) { return gap > 24; });
+  std::printf("beside the cap: %.1f%% of lines have a gap over 24 px\n", 100.0 * wide / widest.size());
+  EXPECT_LE(wide * 100, static_cast<long>(widest.size()) * 18);
+}
+
+// Titles and standfirsts: lines of about the same length, and whole words.
+TEST(EvenLines, CenteredLinesAreBalancedAndWhole) {
+  for (const char* text :
+       {"Why the cost of building anything at all has risen for fifty years and what would bring it down",
+        "The lighthouse keepers of the northern islands and their extraordinary correspondence",
+        "A short history of refrigeration"}) {
+    for (int width = 232; width <= WIDTH; width += 8) {
+      Page page;
+      page.style.alignment = CssTextAlign::Center;
+      page.set(*page.paragraph(text), width);
+      int shortest = width;
+      int longest = 0;
+      for (const Line& line : page.lines) {
+        EXPECT_FALSE(endsWithHyphen(line)) << width;
+        EXPECT_LE(std::abs(line.x[0] - (width - line.right())), 1) << width;
+        shortest = std::min(shortest, line.right() - line.x[0]);
+        longest = std::max(longest, line.right() - line.x[0]);
+      }
+      EXPECT_EQ(letters(page.lines), letters(std::string(text)));
+      EXPECT_GE(shortest * 100, longest * 35) << text << " at " << width;
+    }
+  }
+}
+
+// No memory for the second half of a split word: the paragraph is plainer, and whole.
+TEST(EvenLines, RunningOutOfMemoryLosesNothing) {
+  const char* const words[] = {"characteristically", "of", "incomprehensibilities", "the",
+                               "representative",     "a",  "internationalization"};
+  for (int width = 100; width <= WIDTH; width += 20) {
+    for (size_t pad = 0; pad < 40; ++pad) {
+      Page page;
+      auto parsed = page.paragraph("");
+      std::string expected;
+      for (size_t bytes = 0, n = 0; bytes < 2048 - 60 + pad; ++n) {
+        const std::string word = words[n % std::size(words)];
+        parsed->addWord(word, EpdFontFamily::REGULAR);
+        expected += word;
+        bytes += word.size() + 1;
+      }
+      refuseWordStore = true;
+      page.set(*parsed, width);
+      refuseWordStore = false;
+      ASSERT_EQ(letters(page.lines), letters(expected)) << width << " " << pad;
+    }
+  }
 }
 
 // Random words, widths, attachments and settings: nothing lost, nothing past the edge.

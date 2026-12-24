@@ -61,6 +61,17 @@ target_link_libraries(LineGridTest PRIVATE crosspoint_test_common GTest::gtest_m
 
 gtest_discover_tests(LineGridTest)
 
+# CrossPoint's own tests of the scripts that must not change, in a Lamplight build.
+get_target_property(KOREAN_SOURCES KoreanLineBreakingTest SOURCES)
+list(TRANSFORM KOREAN_SOURCES REPLACE "^KoreanLine" "${REPO_ROOT}/test/korean_line_breaking/KoreanLine")
+get_target_property(KOREAN_INCLUDES KoreanLineBreakingTest INCLUDE_DIRECTORIES)
+add_executable(KoreanLamplightTest ${KOREAN_SOURCES})
+target_compile_definitions(KoreanLamplightTest PRIVATE LAMPLIGHT=1)
+target_include_directories(KoreanLamplightTest PRIVATE ${KOREAN_INCLUDES})
+target_link_libraries(KoreanLamplightTest PRIVATE crosspoint_test_common GTest::gtest_main)
+
+gtest_discover_tests(KoreanLamplightTest TEST_PREFIX "Lamplight.")
+
 set(FONT_ENGINE ${REPO_ROOT}/freeink-sdk/libs/font/FreeInkFont)
 file(GLOB FREETYPE_SOURCES ${FONT_ENGINE}/src/freetype/*.c)
 

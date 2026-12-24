@@ -54,6 +54,9 @@ void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, in
     }
   }
 
+#if LAMPLIGHT
+  parsed.setRaggedIfNarrow(ParsedText::narrowestJustified(renderer, fontId), textWidth);
+#endif
   parsed.layoutAndExtractLines(
       renderer, fontId, static_cast<uint16_t>(textWidth),
       [&layout](std::unique_ptr<TextBlock> line, uint32_t) { layout.lines.push_back(std::move(line)); }, true,
