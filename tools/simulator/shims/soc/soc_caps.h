@@ -1,0 +1,4 @@
+#pragma once
+#define SOC_PM_SUPPORT_EXT1_WAKEUP 1
+#define SOC_PM_SUPPORT_RTC_PERIPH_PD 1
+#define SOC_I2C_NUM 2

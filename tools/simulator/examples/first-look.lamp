@@ -1,0 +1,31 @@
+# Boot, open a book, turn three pages, Night, sleep, wake.
+idle
+shot home
+
+tap 240 418        # Library
+idle
+shot library
+tap 240 200        # the first book
+idle
+shot page1
+drag 400 400 120 400 150   # swipe to the next page
+idle
+shot page2
+drag 400 400 120 400 150
+idle
+shot page3
+drag 400 400 120 400 150
+idle
+shot page4
+
+home               # Night
+idle
+shot night
+wait 3000
+
+sleep
+shot asleep
+wait 60000
+wake
+idle
+shot awake
