@@ -10,11 +10,32 @@
 
 #include <cassert>
 
+#if LAMPLIGHT
+#include "HalClock.h"
+#endif
+
 #define SDCard SDCardManager::getInstance()
 
 namespace {
 #if FREEINK_CAP_USB_MSC
 freeink::UsbMassStorage usbMassStorage;
+#endif
+
+#if LAMPLIGHT
+// The date of a file the reader writes. Without this, SdFat gives them all the first day of the year it was built in,
+// and Lamplight could not tell which of the articles sent over Wi-Fi is new. SdFat calls it with StorageLock held.
+void nowForFiles(uint16_t* date, uint16_t* time) {
+  *date = FS_DEFAULT_DATE;
+  *time = FS_DEFAULT_TIME;
+  time_t utc;
+  struct tm local;
+  // A clock that was never set starts before 2025.
+  if (!halClock.utcNow(utc) || !localtime_r(&utc, &local) || local.tm_year < 125) return;
+  *date = FS_DATE(static_cast<uint16_t>(local.tm_year + 1900), static_cast<uint8_t>(local.tm_mon + 1),
+                  static_cast<uint8_t>(local.tm_mday));
+  *time = FS_TIME(static_cast<uint8_t>(local.tm_hour), static_cast<uint8_t>(local.tm_min),
+                  static_cast<uint8_t>(local.tm_sec));
+}
 #endif
 }  // namespace
 
@@ -32,7 +53,12 @@ HalStorage::HalStorage() {
 }
 
 // Setup calls begin() before any storage users start.
-bool HalStorage::begin() { return SDCard.begin(); }
+bool HalStorage::begin() {
+#if LAMPLIGHT
+  FsDateTime::setCallback(nowForFiles);
+#endif
+  return SDCard.begin();
+}
 
 // For the rest of the methods, we acquire the mutex to ensure thread safety
 

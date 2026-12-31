@@ -77,3 +77,4 @@
 | Full card or another fault | One wording for both: "Could not save to the card. It may be full." | A short write looks the same either way, and counting the free room reads the whole table of the card |
 | A save that keeps failing | Tried again with the next page or the next change, never in between | With room on the card it works again without a restart, and each failed try costs a read of the card's whole table |
 | A message over the page | Its 2.5 s start when it is on the glass | A full card answers after a second or more, and "This passage was not kept" was over before anyone saw it |
+| Date of a file that the reader writes | The clock's, in local time. Without a set clock, 1 January of the year of the build, as before | A folder of articles sent over Wi-Fi is sorted by it, and it tells which are new |

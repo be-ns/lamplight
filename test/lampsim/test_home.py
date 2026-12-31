@@ -1,10 +1,12 @@
 """Home: files that don't open, and texts that are longer than their place."""
 
 import json
+import struct
 import unittest
 import zipfile
+from datetime import datetime, timezone
 
-from lampsim import Magazine, ReaderCase, book, prose
+from lampsim import CLOCK, Magazine, ReaderCase, book, dated, prose
 
 HOME = "idle\nwait 500\n"
 LOOK = "idle\nwait 500\nshot {0}\ntext {0}\n".format
@@ -119,6 +121,36 @@ class LongTexts(ReaderCase):
                 run = self.run_script(HOME + night + LOOK("home"))
                 names = [p["text"] for p in run.pieces("home") if 715 < p["baseline"] < 745]
                 self.assertEqual(sorted(names), ["Books", "Lessons", "Magazine"])
+
+
+class ArticlesSentToTheReader(ReaderCase):
+    """An app on the phone puts one EPUB file at a time into a folder. Only its date tells that it is new."""
+
+    def test_files_that_the_reader_writes_have_the_date_of_today(self):
+        self.run_script(HOME + "sleep\n")
+        with self.card_image() as files:
+            (_, *_), folder, _ = files.find("/.crosspoint/lamplight")
+            stamps = {name: struct.unpack("<HH", entry[22:26]) for name, _, entry in files.entries(folder) if "json" in name}
+        self.assertIn("sources.json", stamps)
+        today = datetime.fromtimestamp(CLOCK, timezone.utc)
+        for name, (time, date) in stamps.items():
+            with self.subTest(file=name):
+                self.assertEqual((1980 + (date >> 9), date >> 5 & 15, date & 31), (today.year, today.month, today.day))
+                self.assertEqual(time >> 11, today.hour)
+
+    def test_a_folder_of_articles_shows_the_newest_first(self):
+        folder = self.card / "Articles"
+        for title, age in (("Sent last year", 200), ("Sent today", 0), ("Sent last week", 7)):
+            book(folder / f"{title}.epub", title, [prose(2)])
+            dated(folder / f"{title}.epub", age)
+        path = self.card / ".crosspoint" / "lamplight" / "sources.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        source = {"id": "articles", "title": "Articles", "short_title": "Articles", "kind": "book", "folder": "/Articles"}
+        path.write_text(json.dumps({"version": 1, "sources": [source]}))
+        said = self.run_script(HOME + LOOK("home")).said("home")
+        self.assertIn("2 new", said)
+        order = [said.index(title) for title in ("Sent today", "Sent last week", "Sent last year")]
+        self.assertEqual(order, sorted(order), said)
 
 
 if __name__ == "__main__":
