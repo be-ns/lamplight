@@ -76,8 +76,10 @@ class LampShelf {
   void notNow(const std::string& path);
   void drop(const std::string& path);
   void finish(const std::string& path);
-  void unread(const std::string& path);  // not finished after all
+  void unread(const std::string& path);          // not finished after all
+  const std::vector<std::string>& chosenNext();  // what the reader chose for Home, in its order
   bool nextIsFull();
+  bool isResting(const std::string& path);      // after "Not now"
   size_t placeInNext(const std::string& path);  // 1 is next, 0 = the reader did not choose it
   void opened(const std::string& path);         // brings back a dropped piece, and a finished one that was picked
   // The file is gone or damaged. Until it opens after all, or the reader restarts, Home does not show it.

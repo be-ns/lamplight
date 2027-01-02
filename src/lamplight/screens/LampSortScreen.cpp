@@ -42,6 +42,10 @@ void drawHome(LampPen& pen, const int y, const size_t next) {
            Align::Center, width - 4, !isOn);
 }
 
+bool holds(const std::vector<std::string>& paths, const std::string& path) {
+  return std::find(paths.begin(), paths.end(), path) != paths.end();
+}
+
 void drawTick(LampPen& pen, const int x, const int y, const bool ticked) {
   constexpr int SIDE = 26;
   pen.frame({x - SIDE / 2, y - SIDE / 2, SIDE, SIDE});
@@ -55,16 +59,25 @@ LampSortScreen::LampSortScreen(GfxRenderer& renderer, MappedInputManager& mapped
     : LampScreen("LampSort", renderer, mappedInput), filter(std::move(wanted)) {}
 
 void LampSortScreen::onEnter() {
-  loadList(Order::Newest);
+  loadTab(Tab::All);
   LampScreen::onEnter();
 }
 
-void LampSortScreen::loadList(const Order wanted) {
+std::vector<LampSortScreen::Tab> LampSortScreen::tabs() const {
+  if (list.isFolder()) return {Tab::All, Tab::Unread, Tab::Chosen};
+  return {Tab::All, Tab::Chosen};
+}
+
+void LampSortScreen::loadTab(const Tab wanted) {
   {
     RenderLock lock;  // The display task draws from these.
     label = LAMP_SHELF.sources()[filter.source].title;
-    order = wanted;
-    list.load(LAMP_SHELF, filter, order);
+    tab = wanted;
+    if (tab == Tab::Chosen) {
+      chosenPaths = LAMP_SHELF.chosenNext();
+    } else {
+      list.load(LAMP_SHELF, filter, tab == Tab::All ? Order::Newest : Order::ByState);
+    }
   }
   loadPage(0);
 }
@@ -72,7 +85,16 @@ void LampSortScreen::loadList(const Order wanted) {
 void LampSortScreen::loadPage(const size_t wanted) {
   const size_t shown = std::min(wanted, pages() > 0 ? pages() - 1 : 0);
   std::vector<Row> loaded;
-  for (LampPiece& piece : list.page(LAMP_SHELF, shown * ROWS, ROWS)) {
+  std::vector<LampPiece> pieces;
+  if (tab == Tab::Chosen) {
+    for (size_t i = shown * ROWS; i < std::min(size(), (shown + 1) * ROWS); ++i) {
+      LampPiece piece;
+      if (LAMP_SHELF.describe(chosenPaths[i], piece)) pieces.push_back(std::move(piece));
+    }
+  } else {
+    pieces = list.page(LAMP_SHELF, shown * ROWS, ROWS);
+  }
+  for (LampPiece& piece : pieces) {
     const size_t next = LAMP_SHELF.placeInNext(piece.path);
     loaded.push_back({std::move(piece.path), std::move(piece.title), next, piece.state});
   }
@@ -83,15 +105,18 @@ void LampSortScreen::loadPage(const size_t wanted) {
 
 int LampSortScreen::placeAt(const int x, const int y) const {
   if (y < ORDERS_TOP) return NOWHERE;
-  if (y < ROWS_TOP - 28) return !list.isFolder() ? NOWHERE : x < MIDDLE ? NEWEST : UNREAD;
+  if (y < ROWS_TOP - 28) {
+    const int count = static_cast<int>(tabs().size());
+    return TABS + std::clamp((x - LEFT) * count / WIDTH, 0, count - 1);
+  }
   const int row = y < ROWS_TOP ? NOWHERE : (y - ROWS_TOP) / ROW_HEIGHT;
   if (row < 0 || static_cast<size_t>(row) >= rows.size()) return NOWHERE;
   return row * PARTS + (x < TITLE_LEFT - 8 ? ON_HOME : x < TITLE_RIGHT + 8 ? TITLE : READ);
 }
 
 void LampSortScreen::open(const int place) {
-  if (place >= NEWEST) {
-    loadList(place == NEWEST ? Order::Newest : Order::ByState);
+  if (place >= TABS) {
+    loadTab(tabs()[static_cast<size_t>(place - TABS)]);
     requestUpdate();
     return;
   }
@@ -117,18 +142,23 @@ void LampSortScreen::open(const int place) {
   requestUpdate();
 }
 
-bool LampSortScreen::wasDropped(const std::string& path) const {
-  return std::find(dropped.begin(), dropped.end(), path) != dropped.end();
-}
-
 void LampSortScreen::toggleRead(const Row& row) {
   if (row.state != PieceState::Finished) {
+    std::erase(wasOnHome, row.path);
+    std::erase(wasResting, row.path);
+    if (row.next > 0) wasOnHome.push_back(row.path);
+    if (LAMP_SHELF.isResting(row.path)) wasResting.push_back(row.path);
     LAMP_SHELF.finish(row.path);
-  } else if (wasDropped(row.path)) {
-    LAMP_SHELF.drop(row.path);
-  } else {
-    LAMP_SHELF.unread(row.path);
+    return;
   }
+  if (holds(dropped, row.path)) {
+    LAMP_SHELF.drop(row.path);
+    return;
+  }
+  LAMP_SHELF.unread(row.path);
+  if (row.next > 0) return;
+  if (holds(wasOnHome, row.path) && !LAMP_SHELF.nextIsFull()) LAMP_SHELF.readNext(row.path);
+  if (holds(wasResting, row.path)) LAMP_SHELF.notNow(row.path);
 }
 
 // Nothing else leaves Home for it.
@@ -152,16 +182,21 @@ void LampSortScreen::showHomeMenu(const int place, const Row& row) {
 }
 
 void LampSortScreen::chosen(const int place, const StrId item) {
-  const std::string path = rows[static_cast<size_t>(place / PARTS)].path;
+  const Row row = rows[static_cast<size_t>(place / PARTS)];
+  const std::string& path = row.path;
   if (item == StrId::STR_LAMP_MOVE_TO_TOP) {
     LAMP_SHELF.moveToTop(path);
-  } else if (wasDropped(path)) {
+  } else if (row.state != PieceState::Finished && holds(dropped, path)) {
     LAMP_SHELF.drop(path);
   } else {
     // Without the pause Home could offer it again by itself, at once.
     LAMP_SHELF.notNow(path);
   }
-  loadPage(page);
+  if (tab == Tab::Chosen) {
+    loadTab(tab);
+  } else {
+    loadPage(page);
+  }
 }
 
 void LampSortScreen::step(const int direction) {
@@ -178,18 +213,28 @@ void LampSortScreen::swiped(const MappedInputManager::SwipeDir direction) {
 void LampSortScreen::draw(LampPen& pen) {
   pen.label(MIDDLE, 42, label, Align::Center, WIDTH);
   pen.doubleRule(LEFT, RIGHT, 58);
-  if (list.isFolder()) {
+  const std::vector<Tab> all = tabs();
+  const int width = WIDTH / static_cast<int>(all.size());
+  for (size_t i = 0; i < all.size(); ++i) {
     constexpr int BASELINE = 96;
-    for (const bool newest : {true, false}) {
-      const int x = MIDDLE + (newest ? -WIDTH / 4 : WIDTH / 4);
-      const std::string name = newest ? tr(STR_LAMP_NEWEST_FIRST) : tr(STR_LAMP_UNREAD_FIRST);
-      pen.text(lamptype::META, x, BASELINE, name, Align::Center, WIDTH / 2 - 12);
-      if (newest != (order == Order::Newest)) continue;
-      const int half = std::min(pen.width(lamptype::META, name), WIDTH / 2 - 12) / 2;
-      pen.across(x - half, x + half, BASELINE + 9, 2);
+    constexpr int AIR = 10;
+    const int x = LEFT + width * static_cast<int>(i) + width / 2;
+    const std::string name = all[i] == Tab::Chosen   ? tr(STR_LAMP_CHOSEN)
+                             : all[i] == Tab::Unread ? tr(STR_LAMP_UNREAD_FIRST)
+                             : list.isFolder()       ? tr(STR_LAMP_NEWEST_FIRST)
+                                                     : tr(STR_LAMP_ALL);
+    pen.text(lamptype::META, x, BASELINE, name, Align::Center, width - AIR);
+    if (all[i] != tab) continue;
+    const int half = std::min(pen.width(lamptype::META, name), width - AIR) / 2;
+    pen.across(x - half, x + half, BASELINE + 9, 2);
+  }
+  if (rows.empty() && tab == Tab::Chosen) {
+    int baseline = 366;
+    for (const std::string& line : pen.lines(lamptype::BODY, tr(STR_LAMP_NONE_CHOSEN), 340, 3)) {
+      pen.text(lamptype::BODY, MIDDLE, baseline, line, Align::Center);
+      baseline += 34;
     }
-  } else {
-    pen.text(lamptype::HEADING, MIDDLE, 100, tr(STR_LAMP_SORT), Align::Center);
+    return;
   }
   pen.label(HOME_X, ROWS_TOP - 12, tr(STR_LAMP_ON_HOME), Align::Center);
   pen.label(READ_X, ROWS_TOP - 12, tr(STR_LAMP_READ), Align::Center);

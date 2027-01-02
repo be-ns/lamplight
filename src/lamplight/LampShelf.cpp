@@ -653,9 +653,16 @@ void LampShelf::unread(const std::string& path) {
   if (position.pastEnd || atEnd) forgetBookPosition(path);
 }
 
-bool LampShelf::nextIsFull() {
+const std::vector<std::string>& LampShelf::chosenNext() {
   load();
-  return next.chosen.size() == NextList::HOLDS;
+  return next.chosen;
+}
+
+bool LampShelf::nextIsFull() { return chosenNext().size() == NextList::HOLDS; }
+
+bool LampShelf::isResting(const std::string& path) {
+  load();
+  return next.isSnoozed(path);
 }
 
 size_t LampShelf::placeInNext(const std::string& path) {

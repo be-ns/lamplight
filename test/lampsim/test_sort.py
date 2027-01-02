@@ -12,6 +12,7 @@ SORT = TILE + "tap 430 95\n" + PAUSE
 BACK = "drag 120 400 400 400 150\n" + PAUSE
 HOME = "home_hold\n" + PAUSE
 NEXT_PAGE = "drag 400 400 120 400 150\n" + PAUSE
+ALL, CHOSEN = "tap 90 90\n" + PAUSE, "tap 400 90\n" + PAUSE  # tabs
 TITLES = ["Ash", "Birch", "Cedar", "Date", "Elder", "Fir", "Gorse", "Hazel", "Iris"]  # newest first
 
 
@@ -88,8 +89,8 @@ class Sort(ReaderCase):
         self.assertEqual(self.ticked(run, "later"), [0])
 
     def test_unread_first(self):
-        unread = "tap 350 90\n" + PAUSE
-        run = self.run_script(SORT + tick(0) + tick(1) + unread + LOOK("unread") + "tap 120 90\n" + PAUSE + LOOK("newest"))
+        unread = "tap 240 90\n" + PAUSE
+        run = self.run_script(SORT + tick(0) + tick(1) + unread + LOOK("unread") + "tap 90 90\n" + PAUSE + LOOK("newest"))
         self.assertEqual(self.titles(run, "unread"), TITLES[2:9])
         self.assertEqual(self.ticked(run, "unread"), [])
         self.assertEqual(self.titles(run, "newest"), TITLES[:7])
@@ -109,6 +110,49 @@ class Sort(ReaderCase):
         run = self.run_script(SORT + "".join(add(row) for row in range(6)) + LOOK("said") + "tap 240 60\n" + PAUSE + LOOK("after"))
         self.assertIn("Home has five already.", run.said("said"))
         self.assertEqual(self.numbers(run, "after"), {0: 1, 1: 2, 2: 3, 3: 4, 4: 5})
+
+    def test_what_is_on_home_has_a_list_of_its_own(self):
+        """Also when it is from another source: nothing else tells what to take off a full Home."""
+        for title in ("Oak", "Pine"):
+            book(self.card / "Books" / f"{title}.epub", title, [prose(6)])
+        path = self.card / ".crosspoint" / "lamplight" / "sources.json"
+        sources = json.loads(path.read_text())
+        sources["sources"].append({"id": "b", "title": "Books", "short_title": "Books", "kind": "book", "folder": "/Books"})
+        path.write_text(json.dumps(sources))
+        names = ["Oak", "Pine", *TITLES]
+
+        def titles(shot):
+            return [word["text"] for word in run.text(shot) if word["text"] in names]
+
+        sort = "tap 430 95\n" + PAUSE
+        run = self.run_script(
+            PAUSE + "tap 120 740\n" + PAUSE + sort + CHOSEN + LOOK("none") + ALL + add(4) + add(1) + HOME
+            + "tap 360 740\n" + PAUSE + sort + add(0) + CHOSEN + LOOK("chosen")
+            + tick(1) + LOOK("ticked") + tick(1) + LOOK("back")
+            + add(2) + item(2, 0, 2) + LOOK("bumped") + take_off(0) + LOOK("off")
+        )
+        self.assertIn("Until you add something", run.said("none"))
+        chosen = titles("chosen")
+        self.assertEqual(len(chosen), 3)
+        self.assertEqual(chosen[:2], ["Elder", "Birch"])
+        self.assertIn(chosen[2], ("Oak", "Pine"))
+        self.assertEqual(self.numbers(run, "chosen"), {0: 1, 1: 2, 2: 3})
+        self.assertEqual(titles("ticked"), chosen, "a row stays, so that a wrong touch can be taken back")
+        self.assertEqual(self.numbers(run, "ticked"), {0: 1, 2: 2})
+        self.assertEqual(self.numbers(run, "back"), {0: 1, 2: 2, 1: 3})
+        # What was taken back went to the end, and then the last row to the top.
+        self.assertEqual(titles("bumped"), [chosen[2], chosen[0], chosen[1]])
+        self.assertEqual(titles("off"), [chosen[0], chosen[1]])
+
+    def test_read_and_back_keeps_a_rest(self):
+        run = self.run_script(SORT + add(0) + take_off(0) + tick(0) + tick(0) + HOME + LOOK("home"))
+        self.assertNotIn("Ash", self.titles(run, "home"))
+
+    def test_taking_a_read_piece_off_home_leaves_it_read(self):
+        drop = f"hold 240 {122 + 60} 900\nidle\ntap 240 {122 + 120 + 96}\n" + PAUSE
+        run = self.run_script(TILE + drop + "tap 430 95\n" + PAUSE + tick(0) + add(0) + take_off(0) + LOOK("sort"))
+        self.assertEqual((self.ticked(run, "sort"), self.numbers(run, "sort")), ([0], {}))
+        self.assertNotIn("dropped", run.said("sort"))
 
     def test_a_number_goes_to_the_top_or_off_home(self):
         run = self.run_script(

@@ -24,10 +24,11 @@ class LampSortScreen final : public LampScreen {
 
  private:
   static constexpr int ROWS = 7;
-  // Places: three in each row, then the two orders.
+  // Places: three in each row, then the tabs.
   enum Part : int { ON_HOME, TITLE, READ, PARTS };
-  static constexpr int NEWEST = ROWS * PARTS;
-  static constexpr int UNREAD = NEWEST + 1;
+  static constexpr int TABS = ROWS * PARTS;
+  // `Chosen` is what stands on Home, from every source.
+  enum class Tab : uint8_t { All, Unread, Chosen };
 
   using PieceState = lamplight::PieceState;
   struct Row {
@@ -37,21 +38,28 @@ class LampSortScreen final : public LampScreen {
     PieceState state = PieceState::Shelf;
   };
 
-  size_t pages() const { return (list.size() + ROWS - 1) / ROWS; }
-  void loadList(PieceList::Order wanted);
+  size_t size() const { return tab == Tab::Chosen ? chosenPaths.size() : list.size(); }
+  size_t pages() const { return (size() + ROWS - 1) / ROWS; }
+  // Without a choice of order, "All" and "On Home" are left.
+  std::vector<Tab> tabs() const;
+  void loadTab(Tab wanted);
   void loadPage(size_t wanted);
   void add(const Row& row);
   void showHomeMenu(int place, const Row& row);
   void toggleRead(const Row& row);
-  bool wasDropped(const std::string& path) const;
 
   const PieceFilter filter;
   std::string label;
   PieceList list;
-  PieceList::Order order = PieceList::Order::Newest;
+  Tab tab = Tab::All;
+  std::vector<std::string> chosenPaths;  // as they were when the tab was opened
   size_t page = 0;
   std::vector<Row> rows;
-  std::vector<std::string> dropped;  // touched here, and dropped before that: a second touch makes them so again
+
+  // What a piece was before it was touched here, so that a second touch makes it so again.
+  std::vector<std::string> dropped;
+  std::vector<std::string> wasOnHome;
+  std::vector<std::string> wasResting;
 };
 
 #endif
