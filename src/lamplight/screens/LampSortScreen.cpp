@@ -142,11 +142,15 @@ void LampSortScreen::open(const int place) {
   requestUpdate();
 }
 
+void LampSortScreen::forgetHome(const std::string& path) {
+  std::erase_if(wasOnHome, [&](const auto& was) { return was.first == path; });
+}
+
 void LampSortScreen::toggleRead(const Row& row) {
   if (row.state != PieceState::Finished) {
-    std::erase(wasOnHome, row.path);
+    forgetHome(row.path);
     std::erase(wasResting, row.path);
-    if (row.next > 0) wasOnHome.push_back(row.path);
+    if (row.next > 0) wasOnHome.emplace_back(row.path, row.next);
     if (LAMP_SHELF.isResting(row.path)) wasResting.push_back(row.path);
     LAMP_SHELF.finish(row.path);
     return;
@@ -157,7 +161,14 @@ void LampSortScreen::toggleRead(const Row& row) {
   }
   LAMP_SHELF.unread(row.path);
   if (row.next > 0) return;
-  if (holds(wasOnHome, row.path) && !LAMP_SHELF.nextIsFull()) LAMP_SHELF.readNext(row.path);
+  const auto was = std::find_if(wasOnHome.begin(), wasOnHome.end(), [&](const auto& w) { return w.first == row.path; });
+  if (was != wasOnHome.end()) {
+    if (LAMP_SHELF.nextIsFull()) {
+      say(tr(STR_LAMP_HOME_IS_FULL));
+    } else {
+      LAMP_SHELF.moveTo(row.path, was->second);
+    }
+  }
   if (holds(wasResting, row.path)) LAMP_SHELF.notNow(row.path);
 }
 
@@ -168,6 +179,7 @@ void LampSortScreen::add(const Row& row) {
   } else if (LAMP_SHELF.nextIsFull()) {
     say(tr(STR_LAMP_HOME_IS_FULL));
   } else {
+    forgetHome(row.path);
     LAMP_SHELF.readNext(row.path);
   }
 }

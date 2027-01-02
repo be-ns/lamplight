@@ -121,10 +121,12 @@ struct NextList {
     return movedOut;
   }
 
-  void moveToTop(const std::string& path) {
+  void moveToTop(const std::string& path) { moveTo(path, 0); }
+
+  void moveTo(const std::string& path, const size_t index) {
     remove(path);
     if (chosen.size() == HOLDS) chosen.pop_back();
-    chosen.insert(chosen.begin(), path);
+    chosen.insert(chosen.begin() + static_cast<std::ptrdiff_t>(std::min(index, chosen.size())), path);
   }
 
   void notNow(const std::string& path, const Day today) {

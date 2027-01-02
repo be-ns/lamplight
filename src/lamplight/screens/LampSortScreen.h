@@ -45,6 +45,7 @@ class LampSortScreen final : public LampScreen {
   void loadTab(Tab wanted);
   void loadPage(size_t wanted);
   void add(const Row& row);
+  void forgetHome(const std::string& path);
   void showHomeMenu(int place, const Row& row);
   void toggleRead(const Row& row);
 
@@ -58,7 +59,7 @@ class LampSortScreen final : public LampScreen {
 
   // What a piece was before it was touched here, so that a second touch makes it so again.
   std::vector<std::string> dropped;
-  std::vector<std::string> wasOnHome;
+  std::vector<std::pair<std::string, size_t>> wasOnHome;  // and its place there
   std::vector<std::string> wasResting;
 };
 

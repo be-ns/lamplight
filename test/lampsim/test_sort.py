@@ -139,10 +139,18 @@ class Sort(ReaderCase):
         self.assertEqual(self.numbers(run, "chosen"), {0: 1, 1: 2, 2: 3})
         self.assertEqual(titles("ticked"), chosen, "a row stays, so that a wrong touch can be taken back")
         self.assertEqual(self.numbers(run, "ticked"), {0: 1, 2: 2})
-        self.assertEqual(self.numbers(run, "back"), {0: 1, 2: 2, 1: 3})
-        # What was taken back went to the end, and then the last row to the top.
+        self.assertEqual(self.numbers(run, "back"), {0: 1, 1: 2, 2: 3}, "in its place again")
         self.assertEqual(titles("bumped"), [chosen[2], chosen[0], chosen[1]])
         self.assertEqual(titles("off"), [chosen[0], chosen[1]])
+
+    def test_unread_does_not_bring_back_what_was_taken_off(self):
+        run = self.run_script(SORT + add(0) + tick(0) + add(0) + take_off(0) + tick(0) + LOOK("sort") + HOME + LOOK("home"))
+        self.assertEqual((self.ticked(run, "sort"), self.numbers(run, "sort")), ([], {}))
+        self.assertNotIn("Ash", self.titles(run, "home"))
+
+    def test_unread_tells_when_home_is_full_again(self):
+        run = self.run_script(SORT + "".join(add(row) for row in range(5)) + tick(0) + add(5) + tick(0) + LOOK("said"))
+        self.assertIn("Home has five already.", run.said("said"))
 
     def test_read_and_back_keeps_a_rest(self):
         run = self.run_script(SORT + add(0) + take_off(0) + tick(0) + tick(0) + HOME + LOOK("home"))

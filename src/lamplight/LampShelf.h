@@ -72,7 +72,8 @@ class LampShelf {
 
   // What the reader does with a piece.
   std::string readNext(const std::string& path);  // the path that a full Next let go, or nothing
-  void moveToTop(const std::string& path);
+  void moveToTop(const std::string& path) { moveTo(path, 1); }
+  void moveTo(const std::string& path, size_t place);  // as `placeInNext` counts: from 1
   void notNow(const std::string& path);
   void drop(const std::string& path);
   void finish(const std::string& path);

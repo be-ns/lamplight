@@ -610,9 +610,9 @@ std::string LampShelf::readNext(const std::string& path) {
   return movedOut;
 }
 
-void LampShelf::moveToTop(const std::string& path) {
+void LampShelf::moveTo(const std::string& path, const size_t place) {
   load();
-  next.moveToTop(path);
+  next.moveTo(path, place - 1);
   saveNext();
 }
 
