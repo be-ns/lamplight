@@ -632,13 +632,19 @@ class Sleep(ScreenCase):
             points = list(points)
             return sum(glass[y][x] < 128 for x, y in points) / len(points)
 
-        around = [(x, y, math.hypot(x - 240, y - 508)) for x in range(40, 440) for y in range(40, 760)]
-        self.assertGreater(dark((x, y) for x, y, far in around if far > 165 and y > 400), 0.95)
+        around = [(x, y, math.hypot(x - 240, y - 499)) for x in range(40, 440) for y in range(40, 760)]
+        self.assertGreater(dark((x, y) for x, y, far in around if far > 145 and y > 640), 0.95)
         self.assertTrue(0.6 < dark((x, y) for x, y, _ in around if 150 <= y < 340) < 0.95, "a white title")
         # The lamp is drawn with black lines, and its light ends in grains.
-        self.assertTrue(0.08 < dark((x, y) for x, y, far in around if far < 100) < 0.3)
-        self.assertTrue(0.3 < dark((x, y) for x, y, far in around if 125 < far < 140) < 0.7)
-        self.assertTrue(all(glass[598][x] < 128 for x in range(200, 281)), "its foot")
+        self.assertTrue(0.08 < dark((x, y) for x, y, far in around if far < 50) < 0.35)
+        # It is centred on the flame, so it is the same above and at both sides, and weaker with the distance.
+        for side in (lambda x, y: y < 440, lambda x, y: x < 180, lambda x, y: x > 315):
+            near, away = (
+                dark((x, y) for x, y, far in around if low < far < low + 15 and side(x, y)) for low in (80, 110)
+            )
+            self.assertTrue(0.1 < near < 0.5 < away < 0.95, (near, away))
+        self.assertTrue(all(glass[620][x] < 128 for x in range(200, 281)), "its foot")
+        self.assertTrue(all(glass[623][x] > 127 for x in range(200, 281)), "the edge of its foot")
         said = run.said("cover")
         for never in ("minute", "%", "10:"):
             self.assertNotIn(never, said)

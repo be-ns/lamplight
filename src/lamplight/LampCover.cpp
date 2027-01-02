@@ -20,8 +20,9 @@ constexpr LampRect OUTER{30, 30, 420, 740};
 constexpr LampRect INNER{37, 37, 406, 726};
 constexpr int TEXT_WIDTH = 370;
 constexpr int TITLE_TOP = 150;
-constexpr int LAMP_Y = 510;
-constexpr int LAMP_TOP = 418;
+constexpr int TITLE_BOTTOM = 394;
+constexpr int LAMP_Y = 532;
+constexpr int FLAME_Y = LAMP_Y - 33;  // in LAMP_205
 constexpr int AUTHOR_BASELINE = 700;
 constexpr LampType AUTHOR{lamptype::TEXT, 15, EpdFontFamily::ITALIC};
 
@@ -47,6 +48,13 @@ void drawGlow(const GfxRenderer& renderer, const int centerY) {
       if (lamplight::Glow::isLit(x, y)) renderer.drawPixel(MIDDLE + x, centerY + y, false);
     }
   }
+}
+
+// Black lines on the light. Their white edge keeps the foot of the lamp clear where the light is weak.
+void drawLamp(LampPen& pen) {
+  constexpr lamplight::SkyPoint EDGE[] = {{3, 0}, {-3, 0}, {0, 3}, {0, -3}, {2, 2}, {-2, 2}, {2, -2}, {-2, -2}};
+  for (const lamplight::SkyPoint& by : EDGE) pen.ornament(lamplight::LAMP_205, MIDDLE + by.x, LAMP_Y + by.y, false);
+  pen.ornament(lamplight::LAMP_205, MIDDLE, LAMP_Y);
 }
 
 void drawMoon(const GfxRenderer& renderer, const int centerY, const float phase) {
@@ -92,7 +100,7 @@ void scatterStars(LampPen& pen, lamplight::SkyDice& dice, std::vector<LampRect> 
     const int x = dice.between(SKY.x + AIR, SKY.right() - AIR);
     const int y = dice.between(SKY.y + AIR, SKY.bottom() - AIR);
     const int dx = x - MIDDLE;
-    const int dy = y - LAMP_Y;
+    const int dy = y - FLAME_Y;
     if (lamp && dx * dx + dy * dy < FAR_FROM_LAMP * FAR_FROM_LAMP) continue;
     const bool hit = std::any_of(taken.begin(), taken.end(), [&](const LampRect& rect) {
       return LampRect{rect.x - AIR, rect.y - AIR, rect.w + 2 * AIR, rect.h + 2 * AIR}.contains(x, y);
@@ -145,13 +153,13 @@ void lamplight::drawTypesetCover(GfxRenderer& renderer, const std::string& path)
 
   const std::string title = known ? LampPen::capitals(piece.title) : "";
   const auto measure = [&pen](const std::string& line, const int points) { return pen.width(titleType(points), line); };
-  constexpr int AIR = 24;  // above the lamp, and above the author
-  auto stacked = stackTitle(title, TEXT_WIDTH, LAMP_TOP - AIR - TITLE_TOP, measure);
+  constexpr int AIR = 24;  // above the author
+  auto stacked = stackTitle(title, TEXT_WIDTH, TITLE_BOTTOM - TITLE_TOP, measure);
   // The title matters more than the lamp.
   const bool lamp = stacked.whole;
   if (lamp) {
-    drawGlow(renderer, LAMP_Y);
-    pen.ornament(LAMP_205, MIDDLE, LAMP_Y);
+    drawGlow(renderer, FLAME_Y);
+    drawLamp(pen);
   } else {
     stacked = stackTitle(title, TEXT_WIDTH, AUTHOR_BASELINE - 40 - AIR - TITLE_TOP, measure);
   }

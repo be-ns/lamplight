@@ -45,10 +45,10 @@ inline bool isMoonLit(const float phase, const int x, const int y, const int rad
   return phase < 0.5f ? static_cast<float>(x) >= edge : static_cast<float>(x) <= -edge;
 }
 
-// The light of the lamp: whole up to one distance, gone at the other, and grains between them.
+// The light around the flame: whole up to one distance, gone at the other, and grains between them.
 struct Glow {
-  static constexpr int WHOLE = 104;
-  static constexpr int ENDS = 160;
+  static constexpr int WHOLE = 55;
+  static constexpr int ENDS = 140;
 
   static bool isLit(const int x, const int y) {
     const int square = x * x + y * y;

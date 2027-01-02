@@ -101,14 +101,14 @@ Page turns use a fast refresh; a half refresh every 15 pages by day and 30 at ni
 - **Home**: Continue [16,52,448,350] with title, standfirst, ornament or real cover, source and time left. Next [16,402,448,294], three rows of 84. Up to three Sources below, [y 696, h 88]. A piece that does not open says so once, and is not offered again until the next start or until it opens.
 - **Issues**: newest issue in a cell [28,64,424,136], then a 5x5 grid from y 200, cells 84.8x100. Special, Notes and Topics below y 700.
 - **Contents**: 5 rows of 120 from y 122; page rows, no scrolling. Tap opens, hold offers Read next and Drop. The word Sort is at [372,62,108,58].
-- **Sort**: every piece of a source or an issue, 7 rows of 84 from y 148. A star at the left puts a piece on Home and shows its place in Next; without it the piece rests for 7 days, as after Not now. A box at the right says read, and takes it back. A folder goes newest first or unread first.
+- **Sort**: every piece of a source or an issue, 7 rows of 84 from y 148. Add, at the left, puts a piece on Home behind the others, and never takes one off: a sixth is refused. Then its place in Next stands there, white on black; a tap on it offers Move to top and Take off Home, after which the piece rests for 7 days, as after Not now. A box at the right says read, and takes it back. A folder goes newest first or unread first.
 - **Opener**: a typeset title page, built into article EPUBs by `press`.
 - **Reader**: rule at y 748 whose read part is thicker and ends in a star with a few sparks behind it, with nodes at chapters (none over 12). Where a section with a node begins, and on the last page, the star has a tail. Below the rule is the time left, at baseline 780. Left third is back, right two thirds forward, center opens the toolbar, hold and drag keeps a passage. Left edge is light, right edge is warmth.
 - **Light sheet**: swipe down anywhere; height 410. Night bar, light and warmth tracks, White on black, Clean the page.
 - **Lowest light**: see Light.
 - **Gray check**: once, at the first start by day. A line with gray edges, "Are the edges of these letters clean?", Yes and No. BOE panels start without gray edges.
 - **Finish**: "Finis", what you kept, one suggestion from Next.
-- **Sleep**: the real cover, or a typeset title in a double frame, white on a night sky, over a lamp with its light around it. Above the title are six stars that belong to this piece, and the moon as it is that day. No progress, time or battery. The light goes off after the refresh.
+- **Sleep**: the real cover, or a typeset title in a double frame, white on a night sky, over a lamp with light around its flame. Above the title are six stars that belong to this piece, and the moon as it is that day. No progress, time or battery. The light goes off after the refresh.
 
 Home is never more than one action away, and wake returns to the exact page. File transfer, USB drive, plugins, OPDS and the card installer move into Settings, "Card and connections". None of them disappears.
 

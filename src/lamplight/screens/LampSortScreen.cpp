@@ -25,11 +25,21 @@ constexpr int TITLE_RIGHT = 376;
 constexpr int TITLE_LINE = 30;
 constexpr LampType TITLE_TYPE{lamptype::DISPLAY_CUT, 14};
 
-// A star of lines, or a full one.
-void drawStar(LampPen& pen, const int x, const int y, const bool full) {
-  constexpr int RADIUS = 15;
-  pen.star(x, y, RADIUS);
-  if (!full) pen.star(x, y, RADIUS - 5, false);
+// "Add" is a button. What is on Home has its place there instead, white on black.
+void drawHome(LampPen& pen, const int y, const size_t next) {
+  constexpr int HEIGHT = 36;
+  constexpr int ADD_WIDTH = 60;
+  const bool isOn = next > 0;
+  const LampType type = isOn ? lamptype::BUTTON : LampType{lamptype::DISPLAY_CUT, 13};
+  const int width = isOn ? HEIGHT : ADD_WIDTH;
+  const LampRect box{HOME_X - width / 2, y - HEIGHT / 2, width, HEIGHT};
+  if (isOn) {
+    pen.fill(box);
+  } else {
+    pen.frame(box);
+  }
+  pen.text(type, HOME_X, y + LampPen::capHeight(type) / 2, isOn ? std::to_string(next) : tr(STR_LAMP_ADD),
+           Align::Center, width - 4, !isOn);
 }
 
 void drawTick(LampPen& pen, const int x, const int y, const bool ticked) {
@@ -89,7 +99,11 @@ void LampSortScreen::open(const int place) {
   if (place % PARTS != TITLE && row.state == PieceState::Dropped) dropped.push_back(row.path);
   switch (place % PARTS) {
     case ON_HOME:
-      toggleHome(row);
+      if (row.next > 0) {
+        showHomeMenu(place, row);
+        return;
+      }
+      add(row);
       break;
     case READ:
       toggleRead(row);
@@ -117,26 +131,37 @@ void LampSortScreen::toggleRead(const Row& row) {
   }
 }
 
-void LampSortScreen::toggleHome(const Row& row) {
-  if (row.next > 0 && wasDropped(row.path)) {
-    LAMP_SHELF.drop(row.path);
-    return;
-  }
-  if (row.next > 0) {
-    // Without the pause Home could offer it again by itself, at once.
-    LAMP_SHELF.notNow(row.path);
-    return;
-  }
-  // It must not push another one out of a full Next, only to leave it on Home.
+// Nothing else leaves Home for it.
+void LampSortScreen::add(const Row& row) {
   if (!Storage.exists(row.path.c_str())) {
     say(tr(STR_LAMP_NOT_ON_CARD));
-    return;
+  } else if (LAMP_SHELF.nextIsFull()) {
+    say(tr(STR_LAMP_HOME_IS_FULL));
+  } else {
+    LAMP_SHELF.readNext(row.path);
   }
-  const std::string movedOut = LAMP_SHELF.readNext(row.path);
-  LampPiece piece;
-  if (!movedOut.empty() && LAMP_SHELF.describe(movedOut, piece)) {
-    say(lamplight::named(tr(STR_LAMP_NEXT_IS_FULL), piece.title));
+}
+
+void LampSortScreen::showHomeMenu(const int place, const Row& row) {
+  const LampRect rect{LEFT, ROWS_TOP + place / PARTS * ROW_HEIGHT, WIDTH, ROW_HEIGHT};
+  if (row.next == 1) {
+    showMenu(place, rect, {StrId::STR_LAMP_OFF_HOME});
+  } else {
+    showMenu(place, rect, {StrId::STR_LAMP_MOVE_TO_TOP, StrId::STR_LAMP_OFF_HOME});
   }
+}
+
+void LampSortScreen::chosen(const int place, const StrId item) {
+  const std::string path = rows[static_cast<size_t>(place / PARTS)].path;
+  if (item == StrId::STR_LAMP_MOVE_TO_TOP) {
+    LAMP_SHELF.moveToTop(path);
+  } else if (wasDropped(path)) {
+    LAMP_SHELF.drop(path);
+  } else {
+    // Without the pause Home could offer it again by itself, at once.
+    LAMP_SHELF.notNow(path);
+  }
+  loadPage(page);
 }
 
 void LampSortScreen::step(const int direction) {
@@ -177,13 +202,7 @@ void LampSortScreen::draw(LampPen& pen) {
     const int top = ROWS_TOP + static_cast<int>(i) * ROW_HEIGHT;
     const int middle = top + ROW_HEIGHT / 2;
     if (i > 0) pen.dotted(LEFT, RIGHT, top);
-    const bool chosen = row.next > 0;
-    drawStar(pen, chosen ? HOME_X - 10 : HOME_X, middle, chosen);
-    if (chosen) {
-      // Where it stands on Home.
-      pen.text(lamptype::NUMERAL_TIME, HOME_X + 17, middle + LampPen::capHeight(lamptype::NUMERAL_TIME) / 2,
-               std::to_string(row.next), Align::Center);
-    }
+    drawHome(pen, middle, row.next);
     const bool isDropped = row.state == PieceState::Dropped;
     const auto lines = pen.lines(TITLE_TYPE, row.title, TITLE_RIGHT - TITLE_LEFT, isDropped ? 1 : 2);
     const int cap = LampPen::capHeight(TITLE_TYPE);

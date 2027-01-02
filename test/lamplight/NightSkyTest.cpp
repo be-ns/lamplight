@@ -36,8 +36,8 @@ TEST(NightSky, TheLightGetsWeakerWithTheDistance) {
     }
     return count;
   };
-  EXPECT_GT(lit(108, 118), lit(124, 134));
-  EXPECT_GT(lit(124, 134), lit(140, 150));
+  EXPECT_GT(lit(62, 72), lit(92, 102));
+  EXPECT_GT(lit(92, 102), lit(122, 132));
 }
 
 TEST(NightSky, APieceKeepsItsStars) {

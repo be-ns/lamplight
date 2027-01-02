@@ -18,6 +18,7 @@ class LampSortScreen final : public LampScreen {
   void draw(LampPen& pen) override;
   int placeAt(int x, int y) const override;
   void open(int place) override;
+  void chosen(int place, StrId item) override;
   void step(int direction) override;
   void swiped(MappedInputManager::SwipeDir direction) override;
 
@@ -39,7 +40,8 @@ class LampSortScreen final : public LampScreen {
   size_t pages() const { return (list.size() + ROWS - 1) / ROWS; }
   void loadList(PieceList::Order wanted);
   void loadPage(size_t wanted);
-  void toggleHome(const Row& row);
+  void add(const Row& row);
+  void showHomeMenu(int place, const Row& row);
   void toggleRead(const Row& row);
   bool wasDropped(const std::string& path) const;
 

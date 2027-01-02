@@ -107,7 +107,7 @@ class Sleep(ReaderCase):
         # The lamp in the night, without words.
         cover = run.shot("asleep")
         self.assertEqual(run.said("asleep"), "")
-        self.assertEqual((cover[150][240], cover[330][240], cover[430][150], cover[590][150]), (0, 0, 255, 255))
+        self.assertEqual((cover[150][240], cover[350][240], cover[499][190], cover[499][290]), (0, 0, 255, 255))
         self.assertSameShot(run.shot("awake"), run.shot("page"))
 
     def test_the_other_sleep_screens_have_one_refresh_too(self):

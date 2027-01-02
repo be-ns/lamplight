@@ -653,6 +653,11 @@ void LampShelf::unread(const std::string& path) {
   if (position.pastEnd || atEnd) forgetBookPosition(path);
 }
 
+bool LampShelf::nextIsFull() {
+  load();
+  return next.chosen.size() == NextList::HOLDS;
+}
+
 size_t LampShelf::placeInNext(const std::string& path) {
   load();
   const auto at = std::find(next.chosen.begin(), next.chosen.end(), path);

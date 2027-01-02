@@ -19,8 +19,20 @@ def y_of(row):
     return 148 + 84 * row + 42
 
 
-def star(row):
+def add(row):
+    """Also opens the menu of a piece that is on Home."""
     return f"tap 60 {y_of(row)}\n{PAUSE}"
+
+
+def item(row, number, of):
+    """An item of the menu below a row, or above it at the foot of the screen."""
+    top, height = 148 + 84 * row, 64 * of
+    menu = top + 84 if top + 84 + height + 8 <= 800 else top - height
+    return f"tap 240 {menu + 64 * number + 32}\n{PAUSE}"
+
+
+def take_off(row):
+    return add(row) + item(row, 0, 1)
 
 
 def tick(row):
@@ -49,7 +61,7 @@ class Sort(ReaderCase):
             row for row in range(7) if any(v < 128 for line in glass[y_of(row) - 9 : y_of(row) + 9] for v in line[411:429])
         ]
 
-    def starred(self, run, shot):
+    def numbers(self, run, shot):
         """{row: its place in Next}"""
         found = {}
         for word in run.text(shot):
@@ -61,7 +73,7 @@ class Sort(ReaderCase):
         run = self.run_script(SORT + LOOK("one") + "drag 240 600 240 200 150\n" + PAUSE + LOOK("two"))
         self.assertEqual(self.titles(run, "one"), TITLES[:7])
         self.assertEqual(self.titles(run, "two"), TITLES[7:])
-        self.assertEqual((self.ticked(run, "one"), self.starred(run, "one")), ([], {}))
+        self.assertEqual((self.ticked(run, "one"), self.numbers(run, "one")), ([], {}))
 
     def test_a_tick_is_read_and_a_second_one_takes_it_back(self):
         run = self.run_script(
@@ -83,32 +95,44 @@ class Sort(ReaderCase):
         self.assertEqual(self.titles(run, "newest"), TITLES[:7])
         self.assertEqual(self.ticked(run, "newest"), [0, 1])
 
-    def test_stars_are_home_in_their_order(self):
-        run = self.run_script(SORT + star(6) + star(4) + star(5) + star(2) + LOOK("sort") + HOME + LOOK("home"))
-        self.assertEqual(self.starred(run, "sort"), {6: 1, 4: 2, 5: 3, 2: 4})
+    def test_home_has_them_in_the_order_they_were_added(self):
+        run = self.run_script(SORT + add(6) + add(4) + add(5) + add(2) + LOOK("sort") + HOME + LOOK("home"))
+        self.assertEqual(self.numbers(run, "sort"), {6: 1, 4: 2, 5: 3, 2: 4})
         self.assertEqual(self.titles(run, "home"), ["Gorse", "Elder", "Fir", "Cedar"])
 
-    def test_without_its_star_a_piece_is_not_on_home(self):
-        run = self.run_script(SORT + star(0) + star(0) + LOOK("sort") + HOME + LOOK("home"))
-        self.assertEqual(self.starred(run, "sort"), {})
+    def test_what_was_taken_off_is_not_on_home(self):
+        run = self.run_script(SORT + add(0) + take_off(0) + LOOK("sort") + HOME + LOOK("home"))
+        self.assertEqual(self.numbers(run, "sort"), {})
         self.assertNotIn("Ash", self.titles(run, "home"))
 
-    def test_a_sixth_star_says_which_one_went(self):
-        run = self.run_script(SORT + "".join(star(row) for row in range(6)) + LOOK("said") + "tap 240 60\n" + PAUSE + LOOK("after"))
-        self.assertIn("Next holds five. Elder moved out.", run.said("said"))
-        self.assertEqual(self.starred(run, "after"), {0: 1, 1: 2, 2: 3, 3: 4, 5: 5})
+    def test_nothing_leaves_home_for_a_sixth(self):
+        run = self.run_script(SORT + "".join(add(row) for row in range(6)) + LOOK("said") + "tap 240 60\n" + PAUSE + LOOK("after"))
+        self.assertIn("Home has five already.", run.said("said"))
+        self.assertEqual(self.numbers(run, "after"), {0: 1, 1: 2, 2: 3, 3: 4, 4: 5})
 
-    def test_a_second_touch_drops_a_dropped_piece_again(self):
+    def test_a_number_goes_to_the_top_or_off_home(self):
+        run = self.run_script(
+            SORT + add(0) + add(1) + add(2) + add(2) + LOOK("menu") + item(2, 0, 2) + LOOK("bumped")
+            + add(2) + LOOK("first") + item(2, 0, 1) + LOOK("off") + HOME + LOOK("home")
+        )
+        self.assertIn("Move to top", run.said("menu"))
+        self.assertIn("Take off Home", run.said("menu"))
+        self.assertEqual(self.numbers(run, "bumped"), {2: 1, 0: 2, 1: 3})
+        self.assertNotIn("Move to top", run.said("first"), "it is there already")
+        self.assertEqual(self.numbers(run, "off"), {0: 1, 1: 2})
+        self.assertNotIn("Cedar", self.titles(run, "home"))
+
+    def test_taking_it_back_drops_a_dropped_piece_again(self):
         drop = f"hold 240 {122 + 60} 900\nidle\ntap 240 {122 + 120 + 96}\n" + PAUSE  # the first row of the list
-        for touch in (tick(0), star(0)):
-            run = self.run_script(TILE + drop + "tap 430 95\n" + PAUSE + LOOK("before") + touch + LOOK("once") + touch + LOOK("twice"))
+        for touch, back in ((tick(0), tick(0)), (add(0), take_off(0))):
+            run = self.run_script(TILE + drop + "tap 430 95\n" + PAUSE + LOOK("before") + touch + LOOK("once") + back + LOOK("twice"))
             self.assertIn("dropped", run.said("before"))
             self.assertNotIn("dropped", run.said("once"))
             self.assertIn("dropped", run.said("twice"))
 
-    def test_read_takes_the_star(self):
-        run = self.run_script(SORT + star(3) + tick(3) + LOOK("sort"))
-        self.assertEqual((self.ticked(run, "sort"), self.starred(run, "sort")), ([3], {}))
+    def test_read_takes_it_off_home(self):
+        run = self.run_script(SORT + add(3) + tick(3) + LOOK("sort"))
+        self.assertEqual((self.ticked(run, "sort"), self.numbers(run, "sort")), ([3], {}))
 
     def test_a_piece_half_read_can_be_ticked(self):
         """It was the last one opened, and stands on a page in the middle."""
