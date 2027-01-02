@@ -103,7 +103,7 @@ Page turns use a fast refresh; a half refresh every 15 pages by day and 30 at ni
 - **Contents**: 5 rows of 120 from y 122; page rows, no scrolling. Tap opens, hold offers Read next and Drop. The word Sort is at [372,62,108,58].
 - **Sort**: every piece of a source or an issue, 7 rows of 84 from y 148. A star at the left puts a piece on Home and shows its place in Next; without it the piece rests for 7 days, as after Not now. A box at the right says read, and takes it back. A folder goes newest first or unread first.
 - **Opener**: a typeset title page, built into article EPUBs by `press`.
-- **Reader**: rule at y 748 whose read part is thicker and ends in a star with a few sparks behind it, with nodes at chapters (none over 12). Where a section begins, and on the last page, the star has a tail. Below the rule is the time left, at baseline 780. Left third is back, right two thirds forward, center opens the toolbar, hold and drag keeps a passage. Left edge is light, right edge is warmth.
+- **Reader**: rule at y 748 whose read part is thicker and ends in a star with a few sparks behind it, with nodes at chapters (none over 12). Where a section with a node begins, and on the last page, the star has a tail. Below the rule is the time left, at baseline 780. Left third is back, right two thirds forward, center opens the toolbar, hold and drag keeps a passage. Left edge is light, right edge is warmth.
 - **Light sheet**: swipe down anywhere; height 410. Night bar, light and warmth tracks, White on black, Clean the page.
 - **Lowest light**: see Light.
 - **Gray check**: once, at the first start by day. A line with gray edges, "Are the edges of these letters clean?", Yes and No. BOE panels start without gray edges.

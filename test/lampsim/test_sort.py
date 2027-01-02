@@ -98,6 +98,14 @@ class Sort(ReaderCase):
         self.assertIn("Next holds five. Elder moved out.", run.said("said"))
         self.assertEqual(self.starred(run, "after"), {0: 1, 1: 2, 2: 3, 3: 4, 5: 5})
 
+    def test_a_second_touch_drops_a_dropped_piece_again(self):
+        drop = f"hold 240 {122 + 60} 900\nidle\ntap 240 {122 + 120 + 96}\n" + PAUSE  # the first row of the list
+        for touch in (tick(0), star(0)):
+            run = self.run_script(TILE + drop + "tap 430 95\n" + PAUSE + LOOK("before") + touch + LOOK("once") + touch + LOOK("twice"))
+            self.assertIn("dropped", run.said("before"))
+            self.assertNotIn("dropped", run.said("once"))
+            self.assertIn("dropped", run.said("twice"))
+
     def test_read_takes_the_star(self):
         run = self.run_script(SORT + star(3) + tick(3) + LOOK("sort"))
         self.assertEqual((self.ticked(run, "sort"), self.starred(run, "sort")), ([3], {}))

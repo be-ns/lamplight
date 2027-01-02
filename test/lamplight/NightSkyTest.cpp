@@ -1,9 +1,9 @@
-#include "lamplight/NightSky.h"
-
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <string>
+
+#include "lamplight/NightSky.h"
 
 using namespace lamplight;
 

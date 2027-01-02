@@ -77,6 +77,13 @@ struct Folio {
     return pageStart <= at && at < pageEnd;
   }
 
+  // Whether a section with a joint starts on this page. The start of the text is not one.
+  bool startsSection() const {
+    return nodes.size() <= MOST_NODES && std::any_of(nodes.begin(), nodes.end(), [this](const float node) {
+             return node > textStart + HAIR && node >= pageStart && node < pageEnd;
+           });
+  }
+
   // Pixels from the left end of a rule of this length.
   int along(const float place, const int length) const {
     const float part = (place - textStart) / std::max(textEnd - textStart, HAIR);

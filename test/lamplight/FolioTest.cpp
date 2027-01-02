@@ -114,8 +114,25 @@ TEST(Folio, ManySectionsShowNoJoints) {
   Folio folio;
   for (int i = 0; i < 13; ++i) folio.nodes.push_back(static_cast<float>(i) / 13);
   EXPECT_TRUE(folio.joints(400).empty());
+  folio.pageEnd = 1;
+  EXPECT_FALSE(folio.startsSection());
   folio.nodes.pop_back();
   EXPECT_FALSE(folio.joints(400).empty());
+  EXPECT_TRUE(folio.startsSection());
+}
+
+TEST(Folio, OnePageStartsASection) {
+  Folio folio;
+  folio.nodes = {0.0f, 0.5f};
+  // Pages of a long book, each shorter than a pixel of the rule.
+  constexpr int PAGES = 1000;
+  std::vector<int> found;
+  for (int page = 0; page < PAGES; ++page) {
+    folio.pageStart = static_cast<float>(page) / PAGES;
+    folio.pageEnd = static_cast<float>(page + 1) / PAGES;
+    if (folio.startsSection()) found.push_back(page);
+  }
+  EXPECT_EQ(found, std::vector<int>{500});
 }
 
 }  // namespace

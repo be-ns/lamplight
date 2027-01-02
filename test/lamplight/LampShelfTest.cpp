@@ -874,8 +874,12 @@ TEST_F(Shelf, APieceMarkedAsReadInTheMiddleStaysReadAndKeepsItsPlace) {
 TEST_F(Shelf, APieceReadToItsEndCanBeUnread) {
   addMagazine({{"26", {{"one", ""}}}});
   const std::string path = article("26", "one");
-  leaveInside(path);
-  fake::positions[path].pastEnd = true;
+  leaveAtTheEnd(path);
+  shelf->finish(path);
+  shelf->unread(path);
+  EXPECT_EQ(shelf->stateOf(path, false, 0), PieceState::Shelf);
+  // Back from Finis, it stands on its last page.
+  leaveOn(path, 9, 10);
   shelf->finish(path);
   shelf->unread(path);
   EXPECT_EQ(shelf->stateOf(path, false, 0), PieceState::Shelf);

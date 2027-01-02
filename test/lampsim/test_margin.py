@@ -80,6 +80,15 @@ class Margin(ReaderCase):
                 ((_, box),) = self.drawn(fontSize=size)[0].items()
                 self.assertInPlace(box)
 
+    def test_it_makes_way_for_the_star_at_the_end(self):
+        """In a short piece it can be on the last page, where the star stands at the right."""
+        self.piece("Salt", length=18)
+        found, run = self.drawn()
+        ((page, box),) = found.items()
+        self.assertIn("last page", run.said(f"p{page}"))
+        self.assertIn("FINIS", run.said(f"p{page + 1}").upper())
+        self.assertInPlace(box, (28, 52, 722, 746))
+
     def test_the_title_chooses_the_drawing(self):
         first = self.drawn()
         self.piece("How to Mend a Clock")

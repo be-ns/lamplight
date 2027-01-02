@@ -199,19 +199,18 @@ void LampFolio::draw(GfxRenderer& renderer, const PageFrame& frame, const std::s
     pen.across(left, right, y);
     const int read = folio.along(folio.pageEnd, length);
     pen.fill({left, y - 1, read, 3});
-    const int before = folio.along(folio.pageStart, length);
-    bool falls = read == length;
     for (const int joint : folio.joints(length)) {
-      falls |= joint >= before && joint < read;
       if (std::abs(joint - read) > STAR_ROOM) pen.node(left + joint, y, 3);
     }
-    drawStar(pen, left, y, read, falls);
+    drawStar(pen, left, y, read, folio.startsSection() || read == length);
 
     // Between the text, or the notes under it, and the rule.
     constexpr int SIZE = 24;
     constexpr int ABOVE_RULE = 2;
     if (drawsInMargin && y - ABOVE_RULE - SIZE >= height - frame.bottom) {
-      pen.ornament(lamplight::MARGIN[marginal.drawing], right - SIZE / 2, y - ABOVE_RULE - SIZE / 2);
+      // At the other end when the star and its tail are here.
+      const int x = read > length - 2 * SIZE ? left + SIZE / 2 : right - SIZE / 2;
+      pen.ornament(lamplight::MARGIN[marginal.drawing], x, y - ABOVE_RULE - SIZE / 2);
     }
   }
 

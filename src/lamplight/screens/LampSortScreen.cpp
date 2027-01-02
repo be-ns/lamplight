@@ -3,6 +3,7 @@
 #if LAMPLIGHT
 
 #include <GfxRenderer.h>
+#include <HalStorage.h>
 #include <I18n.h>
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include "lamplight/LampWords.h"
 
 using Align = LampPen::Align;
-using lamplight::PieceState;
 using Order = PieceList::Order;
 
 namespace {
@@ -64,7 +64,7 @@ void LampSortScreen::loadPage(const size_t wanted) {
   std::vector<Row> loaded;
   for (LampPiece& piece : list.page(LAMP_SHELF, shown * ROWS, ROWS)) {
     const size_t next = LAMP_SHELF.placeInNext(piece.path);
-    loaded.push_back({std::move(piece.path), std::move(piece.title), next, piece.state == PieceState::Finished});
+    loaded.push_back({std::move(piece.path), std::move(piece.title), next, piece.state});
   }
   RenderLock lock;
   page = shown;
@@ -86,16 +86,13 @@ void LampSortScreen::open(const int place) {
     return;
   }
   const Row row = rows[static_cast<size_t>(place / PARTS)];
+  if (place % PARTS != TITLE && row.state == PieceState::Dropped) dropped.push_back(row.path);
   switch (place % PARTS) {
     case ON_HOME:
       toggleHome(row);
       break;
     case READ:
-      if (row.finished) {
-        LAMP_SHELF.unread(row.path);
-      } else {
-        LAMP_SHELF.finish(row.path);
-      }
+      toggleRead(row);
       break;
     default:
       openPiece(row.path);
@@ -106,10 +103,33 @@ void LampSortScreen::open(const int place) {
   requestUpdate();
 }
 
+bool LampSortScreen::wasDropped(const std::string& path) const {
+  return std::find(dropped.begin(), dropped.end(), path) != dropped.end();
+}
+
+void LampSortScreen::toggleRead(const Row& row) {
+  if (row.state != PieceState::Finished) {
+    LAMP_SHELF.finish(row.path);
+  } else if (wasDropped(row.path)) {
+    LAMP_SHELF.drop(row.path);
+  } else {
+    LAMP_SHELF.unread(row.path);
+  }
+}
+
 void LampSortScreen::toggleHome(const Row& row) {
+  if (row.next > 0 && wasDropped(row.path)) {
+    LAMP_SHELF.drop(row.path);
+    return;
+  }
   if (row.next > 0) {
     // Without the pause Home could offer it again by itself, at once.
     LAMP_SHELF.notNow(row.path);
+    return;
+  }
+  // It must not push another one out of a full Next, only to leave it on Home.
+  if (!Storage.exists(row.path.c_str())) {
+    say(tr(STR_LAMP_NOT_ON_CARD));
     return;
   }
   const std::string movedOut = LAMP_SHELF.readNext(row.path);
@@ -164,14 +184,16 @@ void LampSortScreen::draw(LampPen& pen) {
       pen.text(lamptype::NUMERAL_TIME, HOME_X + 17, middle + LampPen::capHeight(lamptype::NUMERAL_TIME) / 2,
                std::to_string(row.next), Align::Center);
     }
-    const auto lines = pen.lines(TITLE_TYPE, row.title, TITLE_RIGHT - TITLE_LEFT, 2);
+    const bool isDropped = row.state == PieceState::Dropped;
+    const auto lines = pen.lines(TITLE_TYPE, row.title, TITLE_RIGHT - TITLE_LEFT, isDropped ? 1 : 2);
     const int cap = LampPen::capHeight(TITLE_TYPE);
-    int baseline = middle + (cap - (static_cast<int>(lines.size()) - 1) * TITLE_LINE) / 2;
+    int baseline = middle + (cap - (static_cast<int>(lines.size()) - (isDropped ? 0 : 1)) * TITLE_LINE) / 2;
     for (const std::string& line : lines) {
       pen.text(TITLE_TYPE, TITLE_LEFT, baseline, line);
       baseline += TITLE_LINE;
     }
-    drawTick(pen, READ_X, middle, row.finished);
+    if (isDropped) pen.text(lamptype::BYLINE, TITLE_LEFT, baseline, tr(STR_LAMP_DROPPED));
+    drawTick(pen, READ_X, middle, row.state == PieceState::Finished);
   }
   pen.text(lamptype::META, MIDDLE, 774, lamplight::pageText(page + 1, std::max<size_t>(pages(), 1)), Align::Center);
 }

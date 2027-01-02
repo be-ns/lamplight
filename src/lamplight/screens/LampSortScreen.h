@@ -28,17 +28,20 @@ class LampSortScreen final : public LampScreen {
   static constexpr int NEWEST = ROWS * PARTS;
   static constexpr int UNREAD = NEWEST + 1;
 
+  using PieceState = lamplight::PieceState;
   struct Row {
     std::string path;
     std::string title;
     size_t next = 0;  // its place in Next, 0 = not chosen
-    bool finished = false;
+    PieceState state = PieceState::Shelf;
   };
 
   size_t pages() const { return (list.size() + ROWS - 1) / ROWS; }
   void loadList(PieceList::Order wanted);
   void loadPage(size_t wanted);
   void toggleHome(const Row& row);
+  void toggleRead(const Row& row);
+  bool wasDropped(const std::string& path) const;
 
   const PieceFilter filter;
   std::string label;
@@ -46,6 +49,7 @@ class LampSortScreen final : public LampScreen {
   PieceList::Order order = PieceList::Order::Newest;
   size_t page = 0;
   std::vector<Row> rows;
+  std::vector<std::string> dropped;  // touched here, and dropped before that: a second touch makes them so again
 };
 
 #endif

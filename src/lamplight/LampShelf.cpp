@@ -646,9 +646,11 @@ void LampShelf::finish(const std::string& path) {
 void LampShelf::unread(const std::string& path) {
   load();
   if (findMark(path)) mark(path, "");
-  // A place after the end says "finished" too. From there it starts again at its first page.
+  // At its end or after it there is nothing left to go on with: it starts again at its first page.
   BookPosition position;
-  if (loadBookPosition(path, position) && position.pastEnd) forgetBookPosition(path);
+  if (!loadBookPosition(path, position)) return;
+  const bool atEnd = lamplight::placeOf(pageOf(position), textOf(path, sourceOf(path), position)).lastPage;
+  if (position.pastEnd || atEnd) forgetBookPosition(path);
 }
 
 size_t LampShelf::placeInNext(const std::string& path) {
