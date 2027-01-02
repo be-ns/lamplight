@@ -86,6 +86,7 @@ class LampPen {
   void doubleRule(int fromX, int toX, int y);  // 2 px, a gap of 3 and 1 px
   void dotted(int fromX, int toX, int y);
   void node(int x, int y, int radius, bool black = true);
+  void star(int x, int y, int radius, bool black = true);  // four thin points
   void ornament(const lamplight::Ornament& ornament, int centerX, int centerY, bool black = true);
   // A few words in a frame over the foot of the screen, for a moment. What is under them goes on as it was.
   void footNote(const std::string& words);

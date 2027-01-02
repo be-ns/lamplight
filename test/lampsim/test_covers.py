@@ -60,7 +60,7 @@ class HomeCover(ReaderCase):
         page = self.run_script("idle\nwait 500\ntap 240 150\nidle\nwait 2000\nshot page\n").shot("page")
         self.shelf(png(600, 900, disc))
         run = self.run_script("wait 5000\ntap 240 150\nidle\nwait 2000\nshot page\n")
-        self.assertSameShot(run.shot("page")[:745], page[:745])
+        self.assertSameShot(run.shot("page")[:736], page[:736])
 
     def test_at_night_the_picture_is_not_a_negative(self):
         self.shelf(png(400, 600, disc))

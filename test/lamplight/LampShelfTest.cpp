@@ -32,6 +32,8 @@ bool loadBookPosition(const std::string& path, BookPosition& position) {
   return true;
 }
 
+void forgetBookPosition(const std::string& path) { fake::positions.erase(path); }
+
 namespace {
 
 constexpr const char* WIP = "/Works in Progress";
@@ -853,6 +855,40 @@ TEST_F(Shelf, TheLastLessonOfADayComesFirst) {
   EXPECT_EQ(titlesOf(*shelf, {2, "", "", ""}), (Titles{"three", "two", "one"}));
   shelf->drop("/Lessons/3.epub");
   EXPECT_EQ(titlesOf(*shelf, {2, "", "", ""}), (Titles{"two", "one", "three"}));
+}
+
+TEST_F(Shelf, APieceMarkedAsReadInTheMiddleStaysReadAndKeepsItsPlace) {
+  addMagazine({{"26", {{"one", ""}, {"two", ""}}}});
+  const std::string path = article("26", "one");
+  leaveInside(path);
+  RECENT_BOOKS.books = {{path}};
+  shelf->finish(path);
+  LampHome home;
+  shelf->loadHome(home);
+  EXPECT_EQ(home.open, nullptr);
+  EXPECT_EQ(shelf->stateOf(path, false, 0), PieceState::Finished);
+  shelf->unread(path);
+  EXPECT_EQ(shelf->stateOf(path, false, 0), PieceState::Reading);
+}
+
+TEST_F(Shelf, APieceReadToItsEndCanBeUnread) {
+  addMagazine({{"26", {{"one", ""}}}});
+  const std::string path = article("26", "one");
+  leaveInside(path);
+  fake::positions[path].pastEnd = true;
+  shelf->finish(path);
+  shelf->unread(path);
+  EXPECT_EQ(shelf->stateOf(path, false, 0), PieceState::Shelf);
+}
+
+TEST_F(Shelf, TellsThePlaceInNext) {
+  addMagazine({{"26", {{"one", ""}, {"two", ""}}}});
+  shelf->readNext(article("26", "two"));
+  shelf->readNext(article("26", "one"));
+  EXPECT_EQ(shelf->placeInNext(article("26", "two")), 1u);
+  EXPECT_EQ(shelf->placeInNext(article("26", "one")), 2u);
+  shelf->notNow(article("26", "two"));
+  EXPECT_EQ(shelf->placeInNext(article("26", "two")), 0u);
 }
 
 TEST_F(Shelf, KnowsTheIssuesThatAreOpen) {

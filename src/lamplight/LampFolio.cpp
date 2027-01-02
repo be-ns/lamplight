@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <iterator>
 
 #include "CrossPointSettings.h"
@@ -20,6 +21,8 @@ using lamplight::ChapterRef;
 
 namespace {
 
+constexpr int STAR_ROOM = 10;  // of the rule, on both sides of the star
+
 // The part of the book before a page of a spine item.
 float placeOf(const Epub& epub, const int spine, const int page, const int pages) {
   return epub.calculateProgress(spine, static_cast<float>(page) / static_cast<float>(std::max(pages, 1)));
@@ -28,6 +31,29 @@ float placeOf(const Epub& epub, const int spine, const int page, const int pages
 // The first page that press makes for an article: complete as it is, and made to be seen.
 bool startsWithOpener(const Epub& epub) {
   return epub.getSpineItemsCount() > 1 && epub.getSpineItem(0).href.ends_with("opener.xhtml");
+}
+
+// What is read ends in a star, and the line is its trail. A few sparks lie behind it, in other
+// places on each page. `falls`: it has a tail as well.
+void drawStar(LampPen& pen, const int left, const int y, const int read, const bool falls) {
+  const int x = left + read;
+  pen.fill({x - STAR_ROOM, y - 1, 2 * STAR_ROOM + 1, 3}, false);
+  pen.star(x, y, 7);
+  const int spark = 19 + read * 7 % 11;
+  if (falls && read > 34) {
+    // Thin where it comes from, and it ends at the star.
+    constexpr int TAIL = 26;
+    for (int i = 0; i < TAIL; ++i) {
+      if (i < 8 && i % 3 == 0) continue;
+      pen.fill({x - 7 - TAIL + i, y - 11 + 8 * i / TAIL, 1, i < TAIL / 2 ? 1 : 2});
+    }
+  } else if (spark < read) {
+    pen.node(x - spark, y - 7, 1);
+  }
+  const int speck = 36 + read * 5 % 13;
+  if (speck < read) pen.fill({x - speck, y - 6, 2, 2});
+  const int dust = 14 + read * 3 % 17;
+  if (dust < read) pen.fill({x - dust, y + 5, 1, 1});
 }
 
 }  // namespace
@@ -171,8 +197,15 @@ void LampFolio::draw(GfxRenderer& renderer, const PageFrame& frame, const std::s
     const int y = height - PageFrame::RULE_FROM_BOTTOM;
     const int length = right - left;
     pen.across(left, right, y);
-    pen.fill({left, y - 1, folio.along(folio.pageEnd, length), 3});
-    for (const int joint : folio.joints(length)) pen.node(left + joint, y, 3);
+    const int read = folio.along(folio.pageEnd, length);
+    pen.fill({left, y - 1, read, 3});
+    const int before = folio.along(folio.pageStart, length);
+    bool falls = read == length;
+    for (const int joint : folio.joints(length)) {
+      falls |= joint >= before && joint < read;
+      if (std::abs(joint - read) > STAR_ROOM) pen.node(left + joint, y, 3);
+    }
+    drawStar(pen, left, y, read, falls);
 
     // Between the text, or the notes under it, and the rule.
     constexpr int SIZE = 24;

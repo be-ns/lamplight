@@ -69,6 +69,11 @@ lamplight::PageRef pageOf(const BookPosition& position) {
   return {position.file, position.page, position.pages, position.before, position.through};
 }
 
+// File and page of a place, as one number.
+uint32_t leftAt(const BookPosition& position) {
+  return static_cast<uint32_t>(position.file) << 16 | static_cast<uint32_t>(position.page);
+}
+
 }  // namespace
 
 LampShelf& LampShelf::getInstance() {
@@ -198,9 +203,9 @@ void LampShelf::readMarks(JsonDocument& doc) {
 }
 
 // Sets the stored state of a piece, or removes it when `state` is empty.
-void LampShelf::mark(const std::string& path, const char* state, const std::string& topic) {
+void LampShelf::mark(const std::string& path, const char* state, const std::string& topic, const uint32_t left) {
   std::erase_if(unsaved, [&](const Decision& decision) { return decision.path == path; });
-  unsaved.push_back({path, state, topic, lamplight::dateText(today())});
+  unsaved.push_back({path, state, topic, lamplight::dateText(today()), left});
   saveMarks();
 }
 
@@ -226,7 +231,7 @@ void LampShelf::checkReadElsewhere() {
   if (!found || (*found & 1) || !loadBookPosition(path, position) || position.pastEnd) return;
   if (lamplight::placeOf(pageOf(position), textOf(path, sourceOf(path), position)).lastPage) return;
 
-  const uint32_t left = static_cast<uint32_t>(position.file) << 16 | static_cast<uint32_t>(position.page);
+  const uint32_t left = leftAt(position);
   JsonDocument doc(lamplight::psramJson());
   readMarks(doc);
   for (const JsonVariantConst item : doc["items"].as<JsonArrayConst>()) {
@@ -630,9 +635,26 @@ void LampShelf::finish(const std::string& path) {
   if (!before || (*before & 1)) {
     LampPiece piece;
     describe(path, piece);
-    mark(path, "finished", piece.topic);
+    // It can be marked as read on any page. Without that page it would look like read again elsewhere.
+    BookPosition position;
+    const bool inside = loadBookPosition(path, position) && !position.pastEnd;
+    mark(path, "finished", piece.topic, inside ? leftAt(position) : 0);
   }
   if (next.remove(path)) saveNext();
+}
+
+void LampShelf::unread(const std::string& path) {
+  load();
+  if (findMark(path)) mark(path, "");
+  // A place after the end says "finished" too. From there it starts again at its first page.
+  BookPosition position;
+  if (loadBookPosition(path, position) && position.pastEnd) forgetBookPosition(path);
+}
+
+size_t LampShelf::placeInNext(const std::string& path) {
+  load();
+  const auto at = std::find(next.chosen.begin(), next.chosen.end(), path);
+  return at == next.chosen.end() ? 0 : static_cast<size_t>(at - next.chosen.begin()) + 1;
 }
 
 void LampShelf::didNotOpen(const std::string& path, const bool readerKnows) {

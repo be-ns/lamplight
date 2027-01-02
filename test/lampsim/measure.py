@@ -132,7 +132,8 @@ class ScreenCase(ReaderCase):
         """A text stands where the spec wants it: its type and place in the log, and its foot on the glass."""
         found = [piece for piece in run.pieces(shot) if piece["text"] == text]
         self.assertTrue(found, f"{text!r} isn't on the screen: {run.said(shot)[:300]}")
-        piece = min(found, key=lambda one: abs(one["baseline"] - baseline))
+        # Of words that were drawn more than once at a place, the last are the ones to be seen.
+        piece = min(reversed(found), key=lambda one: abs(one["baseline"] - baseline))
         self.assertAlmostEqual(piece["baseline"], baseline, delta=1, msg=text)
         self.assertEqual((ROLES.get(piece["font"]), piece["style"] & 3), (kind[:2], kind[2]), f"the type of {text!r}")
         wide = width(kind, text)

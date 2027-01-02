@@ -4,9 +4,12 @@
 
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Logging.h>
+#include <Memory.h>
 
 #include <algorithm>
 
+#include "LampSortScreen.h"
 #include "lamplight/LampWords.h"
 
 using Align = LampPen::Align;
@@ -16,6 +19,7 @@ constexpr int MIDDLE = 240;
 constexpr int ROWS_TOP = 122;
 constexpr int ROW_HEIGHT = 120;
 constexpr int DIVIDER_X = 98;
+constexpr LampRect SORT_AREA{372, 62, 108, 58};
 constexpr PieceRow::Style ROW{lamptype::TITLE_CONTENTS, 32, 63, 116, 452};
 constexpr PieceRow::Style NEW_ROW{lamptype::TITLE_CONTENTS, 32, 63, 116, 434};  // beside its mark
 }  // namespace
@@ -25,13 +29,15 @@ LampContentsScreen::LampContentsScreen(GfxRenderer& renderer, MappedInputManager
     : LampScreen("LampContents", renderer, mappedInput), filter(std::move(wanted)), heading(std::move(title)) {}
 
 void LampContentsScreen::onEnter() {
-  {
-    RenderLock lock;  // The display task draws from these.
-    label = LAMP_SHELF.sources()[filter.source].title;
-    list.load(LAMP_SHELF, filter);
-  }
+  loadList();
   loadPage(0);
   LampScreen::onEnter();
+}
+
+void LampContentsScreen::loadList() {
+  RenderLock lock;  // The display task draws from these.
+  label = LAMP_SHELF.sources()[filter.source].title;
+  list.load(LAMP_SHELF, filter);
 }
 
 void LampContentsScreen::loadPage(const size_t wanted) {
@@ -45,14 +51,30 @@ void LampContentsScreen::loadPage(const size_t wanted) {
 
 LampRect LampContentsScreen::rowRect(const int row) { return {LEFT, ROWS_TOP + row * ROW_HEIGHT, WIDTH, ROW_HEIGHT}; }
 
-int LampContentsScreen::placeAt(const int, const int y) const {
+int LampContentsScreen::placeAt(const int x, const int y) const {
+  if (!rows.empty() && SORT_AREA.contains(x, y)) return SORT;
   const int row = y < ROWS_TOP ? NOWHERE : (y - ROWS_TOP) / ROW_HEIGHT;
   return row >= 0 && static_cast<size_t>(row) < rows.size() ? row : NOWHERE;
 }
 
-void LampContentsScreen::open(const int place) { openPiece(rows[static_cast<size_t>(place)].path); }
+void LampContentsScreen::open(const int place) {
+  if (place != SORT) {
+    openPiece(rows[static_cast<size_t>(place)].path);
+    return;
+  }
+  auto screen = makeUniqueNoThrow<LampSortScreen>(renderer, mappedInput, filter);
+  if (!screen) {
+    LOG_ERR("LAMP", "OOM: sort screen");
+    return;
+  }
+  startActivityForResult(std::move(screen), [this](const ActivityResult&) {
+    loadList();
+    loadPage(page);
+  });
+}
 
 void LampContentsScreen::hold(const int place) {
+  if (place == SORT) return;
   showMenu(place, rowRect(place), {StrId::STR_LAMP_READ_NEXT, StrId::STR_LAMP_DROP});
 }
 
@@ -96,7 +118,11 @@ void LampContentsScreen::draw(LampPen& pen) {
   }
   const std::string title =
       heading.empty() ? lamplight::counted(tr(STR_LAMP_HERE), static_cast<unsigned>(list.size())) : heading;
-  pen.text(lamptype::HEADING, MIDDLE, 102, title, Align::Center, WIDTH);
+  const std::string sort = tr(STR_LAMP_SORT);
+  // In the middle, with the same room on both sides.
+  const int beside = pen.width(lamptype::META, sort) + 16;
+  pen.text(lamptype::HEADING, MIDDLE, 102, title, Align::Center, WIDTH - 2 * beside);
+  pen.text(lamptype::META, RIGHT, 102, sort, Align::Right);
 
   const int bottom = rowRect(static_cast<int>(rows.size()) - 1).bottom();
   pen.across(LEFT, RIGHT, ROWS_TOP);

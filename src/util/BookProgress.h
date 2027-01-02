@@ -19,5 +19,9 @@ struct BookPosition {
 
 // Saved reading position. False when there is none. Never builds reading caches.
 bool loadBookPosition(const std::string& path, BookPosition& position);
+#if LAMPLIGHT
+// The book then opens like one that was never read. Its passages and bookmarks stay.
+void forgetBookPosition(const std::string& path);
+#endif
 // Saved reading percentage, or -1 when unavailable. Never builds reading caches.
 int loadBookProgress(const std::string& path);

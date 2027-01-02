@@ -76,7 +76,9 @@ class LampShelf {
   void notNow(const std::string& path);
   void drop(const std::string& path);
   void finish(const std::string& path);
-  void opened(const std::string& path);  // brings back a dropped piece, and a finished one that was picked
+  void unread(const std::string& path);         // not finished after all
+  size_t placeInNext(const std::string& path);  // 1 is next, 0 = the reader did not choose it
+  void opened(const std::string& path);         // brings back a dropped piece, and a finished one that was picked
   // The file is gone or damaged. Until it opens after all, or the reader restarts, Home does not show it.
   void didNotOpen(const std::string& path, bool readerKnows);
   void sitting(const std::string& path, uint32_t seconds, uint16_t fromBasisPoints, uint16_t toBasisPoints);
@@ -104,7 +106,7 @@ class LampShelf {
   void load();
   void loadNext();
   void saveNext();
-  void mark(const std::string& path, const char* state, const std::string& topic = "");
+  void mark(const std::string& path, const char* state, const std::string& topic = "", uint32_t left = 0);
   void saveMarks();
   void readMarks(JsonDocument& doc);
   const Mark* findMark(const std::string& path) const;

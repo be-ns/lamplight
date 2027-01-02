@@ -23,7 +23,10 @@ struct PieceFilter {
 // end: that is where it can be opened again.
 class PieceList {
  public:
-  void load(LampShelf& shelf, const PieceFilter& filter);
+  // ByState: what is being read, then what is new, and last what was finished or dropped.
+  enum class Order : uint8_t { ByState, Newest };
+  void load(LampShelf& shelf, const PieceFilter& filter, Order order = Order::ByState);
+  bool isFolder() const { return files != nullptr; }  // only then there is a choice of order
   size_t size() const { return entries.size(); }
   std::vector<LampPiece> page(LampShelf& shelf, size_t first, size_t count) const;
 
@@ -37,7 +40,7 @@ class PieceList {
   };
 
   void loadCatalog(LampShelf& shelf, const lamplight::Catalog& catalog, const PieceFilter& filter);
-  void loadFolder(LampShelf& shelf);
+  void loadFolder(LampShelf& shelf, Order order);
 
   uint8_t source = 0;
   std::vector<std::string> keys;

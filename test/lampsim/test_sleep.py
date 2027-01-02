@@ -8,7 +8,7 @@ from lampsim import ReaderCase, book, png
 
 OPEN = "idle\nwait 500\ntap 240 150\nidle\nwait 2500\n"
 NEXT = "tap 400 400\nidle\nwait 1000\n"
-SLEEP = "shot page\nsleep\nshot asleep\n"
+SLEEP = "shot page\nsleep\nshot asleep\ntext asleep\n"
 WAKE = "wake\nidle\nwait 1500\nshot awake\n"
 FAST_STORY = "<p>" + "A low sun moved over the yard, and the shadow of the lamp post went with it. " * 30 + "</p>"
 
@@ -56,7 +56,7 @@ class Sleep(ReaderCase):
 
     def assertSamePage(self, run):
         """The words, not the time that is left under them."""
-        self.assertSameShot(run.shot("awake")[:745], run.shot("page")[:745])
+        self.assertSameShot(run.shot("awake")[:736], run.shot("page")[:736])
 
     def test_a_typeset_cover_with_one_refresh(self):
         self.shelf()
@@ -104,7 +104,10 @@ class Sleep(ReaderCase):
         self.shelf()
         run = self.run_script("idle\nwait 1000\n" + SLEEP + WAKE)
         self.assertOneRefreshThenDark(run)
-        self.assertEqual({pixel for row in run.shot("asleep")[60:280] for pixel in row[45:435]}, {255})
+        # The lamp in the night, without words.
+        cover = run.shot("asleep")
+        self.assertEqual(run.said("asleep"), "")
+        self.assertEqual((cover[150][240], cover[330][240], cover[430][150], cover[590][150]), (0, 0, 255, 255))
         self.assertSameShot(run.shot("awake"), run.shot("page"))
 
     def test_the_other_sleep_screens_have_one_refresh_too(self):

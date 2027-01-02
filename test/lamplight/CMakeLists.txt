@@ -1,4 +1,4 @@
-add_executable(LampLightTest FinishTest.cpp TitleStackTest.cpp FolioTest.cpp FontFileTest.cpp LampLightTest.cpp MarginaliaTest.cpp ReaderSheetTest.cpp SavesTest.cpp ShelfTest.cpp TitleLinesTest.cpp TotalFitTest.cpp)
+add_executable(LampLightTest FinishTest.cpp TitleStackTest.cpp FolioTest.cpp FontFileTest.cpp LampLightTest.cpp MarginaliaTest.cpp NightSkyTest.cpp ReaderSheetTest.cpp SavesTest.cpp ShelfTest.cpp TitleLinesTest.cpp TotalFitTest.cpp)
 
 target_compile_definitions(LampLightTest PRIVATE FONT_DIR="${REPO_ROOT}/lib/EpdFont/builtinFonts/source" LAMPLIGHT=1)
 target_include_directories(LampLightTest PRIVATE ../../src ../../lib ../../lib/Epub)

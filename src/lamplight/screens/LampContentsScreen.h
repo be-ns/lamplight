@@ -26,8 +26,10 @@ class LampContentsScreen final : public LampScreen {
 
  private:
   static constexpr int ROWS = 5;
+  static constexpr int SORT = ROWS;  // the place after the rows
 
   size_t pages() const { return (list.size() + ROWS - 1) / ROWS; }
+  void loadList();
   void loadPage(size_t wanted);
   static LampRect rowRect(int row);
 

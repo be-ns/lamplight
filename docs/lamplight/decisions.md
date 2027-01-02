@@ -78,3 +78,7 @@
 | A save that keeps failing | Tried again with the next page or the next change, never in between | With room on the card it works again without a restart, and each failed try costs a read of the card's whole table |
 | A message over the page | Its 2.5 s start when it is on the glass | A full card answers after a second or more, and "This passage was not kept" was over before anyone saw it |
 | Date of a file that the reader writes | The clock's, in local time. Without a set clock, 1 January of the year of the build, as before | A folder of articles sent over Wi-Fi is sorted by it, and it tells which are new |
+| Night on the cover | Drawn from numbers made of the title, so a piece keeps its stars. A new moon is not there, and neither is the moon of a clock that was not set | Each piece looks like itself, and the sky is true |
+| Side of the moon | As seen from the northern half of the world | The reader doesn't know where it is |
+| Unread, for a piece that was read to its end | Its place is forgotten, and it starts at its first page. Passages and bookmarks stay. One that was marked as read in the middle keeps its place | Its old place says only that it was finished |
+| Star taken off in Sort | The same as Not now | Home would offer the piece again at once |

@@ -6,6 +6,8 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 
 #include "TitleLines.h"
 
@@ -216,6 +218,16 @@ void LampPen::dotted(const int fromX, const int toX, const int y) {
 void LampPen::node(const int x, const int y, const int radius, const bool black) {
   for (int row = -radius; row <= radius; ++row) {
     const int half = radius - (row < 0 ? -row : row);
+    renderer.fillRect(originX + x - half, y + row, 2 * half + 1, 1, black);
+  }
+}
+
+void LampPen::star(const int x, const int y, const int radius, const bool black) {
+  constexpr float CURVE = 0.65f;  // 1 would be a diamond, and less is thinner
+  const float whole = std::pow(static_cast<float>(radius), CURVE);
+  for (int row = -radius; row <= radius; ++row) {
+    const float rest = whole - std::pow(static_cast<float>(std::abs(row)), CURVE);
+    const int half = static_cast<int>(std::pow(std::max(rest, 0.0f), 1 / CURVE) + 0.01f);
     renderer.fillRect(originX + x - half, y + row, 2 * half + 1, 1, black);
   }
 }

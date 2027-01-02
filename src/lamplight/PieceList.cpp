@@ -16,7 +16,7 @@ using lamplight::PieceRef;
 using lamplight::PieceState;
 using lamplight::SourceKind;
 
-void PieceList::load(LampShelf& shelf, const PieceFilter& filter) {
+void PieceList::load(LampShelf& shelf, const PieceFilter& filter, const Order order) {
   entries.clear();
   keys.clear();
   files.reset();
@@ -26,7 +26,7 @@ void PieceList::load(LampShelf& shelf, const PieceFilter& filter) {
   if (catalog.open(shelf.sources()[source])) {
     loadCatalog(shelf, catalog, filter);
   } else {
-    loadFolder(shelf);
+    loadFolder(shelf, order);
   }
 }
 
@@ -66,13 +66,17 @@ void PieceList::loadCatalog(LampShelf& shelf, const Catalog& catalog, const Piec
   for (const Dated& one : found) entries.push_back(one.entry);
 }
 
-void PieceList::loadFolder(LampShelf& shelf) {
+void PieceList::loadFolder(LampShelf& shelf, const Order order) {
   files = makeUniqueNoThrow<FolderList>(shelf.sources()[source]);
   if (!files) {
     LOG_ERR("LAMP", "OOM: folder list");
     return;
   }
   const auto count = static_cast<uint16_t>(std::min<size_t>(files->size(), std::numeric_limits<uint16_t>::max()));
+  if (order == Order::Newest) {
+    for (uint16_t i = 0; i < count; ++i) entries.push_back({0, i});
+    return;
+  }
   std::vector<uint8_t> group(count);
   for (uint16_t i = 0; i < count; ++i) {
     const Day added = files->added(i);

@@ -1,5 +1,6 @@
 """T4: each screen, with gray letters and without, measured against the pixels in docs/lamplight/spec.md."""
 
+import math
 import os
 import shutil
 import subprocess
@@ -289,12 +290,17 @@ class ReaderPage(ScreenCase):
         self.assertEqual(lines, [*GRID, 780])
         self.assertColumn(glass)
         self.assertBlank(glass, 0, 0, 480, 34)
-        self.assertAcross(glass, 748, LEFT, RIGHT)
         self.assertText(run, "page", "4 minutes left", 780, META, center=240)
         # The part that is read is 3 px thick, and starts at the left.
         read = [x for x in range(LEFT, RIGHT) if all(glass[y][x] < 128 for y in (747, 748, 749))]
         self.assertGreater(len(read), 10)
-        self.assertEqual(read, list(range(LEFT, LEFT + len(read))))
+        # Then the star, with a little air on both sides, and a thin rule to the right edge.
+        star = self.star(glass)
+        self.assertEqual([x for x in read if x < star - 7], list(range(LEFT, star - 10)))
+        self.assertLess(max(read), star + 5)
+        for x in (*range(star - 10, star - 7), *range(star + 8, star + 11)):
+            self.assertGreater(glass[748][x], 127)
+        self.assertAcross(glass, 748, star + 11, RIGHT)
 
     @both_letters
     def test_the_foot_of_each_line(self):
@@ -310,6 +316,11 @@ class ReaderPage(ScreenCase):
         self.assertGreater(run.shot("night").black(), run.shot("day").black() * 1.1)
         self.assertColumn(run.shot("night"))
 
+    def star(self, glass):
+        """Where the star at the end of what is read stands on the rule."""
+        (x,) = [x for x in range(LEFT, RIGHT + 8) if all(glass[y][x] < 128 for y in range(741, 756))]
+        return x
+
     def test_nodes(self):
         """A diamond for each section, and none if there are more than 12."""
         for count in (4, 13):
@@ -321,6 +332,7 @@ class ReaderPage(ScreenCase):
                 )
                 glass = run.shot("page")
                 nodes = [x for x in range(LEFT + 4, RIGHT - 4) if glass[751][x] < 128 and glass[745][x] < 128]
+                nodes = [x for x in nodes if abs(x - self.star(glass)) > 10]
                 self.assertEqual(len(nodes), count - 1 if count <= 12 else 0)
 
     @waits_for("passage marks")
@@ -596,7 +608,7 @@ class Finish(ScreenCase):
 
 
 class Sleep(ScreenCase):
-    """The cover: a double frame with diamonds at its corners, the title, an ornament and the author."""
+    """The cover: a double frame with diamonds at its corners, and in it the night: the title, a lamp and the author."""
 
     def setUp(self):
         super().setUp()
@@ -614,10 +626,19 @@ class Sleep(ScreenCase):
             for y in (34, 765):
                 box = self.assertInk(glass, x - 9, y - 9, 18, 18)
                 self.assertGreater(sum(row[box[0] : box[2]].count(0) for row in glass[box[1] : box[3]]), 100)
-        self.assertText(run, "cover", "WORKS IN PROGRESS", 90, LABEL, center=240)
+        self.assertText(run, "cover", "WORKS IN PROGRESS", 74, LABEL, center=240)
         self.assertText(run, "cover", "Ada Quill", 700, (0, 15, 2), center=240)
-        self.assertInk(glass, 45, 150, 390, 240)
-        self.assertInk(glass, 120, 405, 240, 215, center=(240, 510), near=8)
+        def dark(points):
+            points = list(points)
+            return sum(glass[y][x] < 128 for x, y in points) / len(points)
+
+        around = [(x, y, math.hypot(x - 240, y - 508)) for x in range(40, 440) for y in range(40, 760)]
+        self.assertGreater(dark((x, y) for x, y, far in around if far > 165 and y > 400), 0.95)
+        self.assertTrue(0.6 < dark((x, y) for x, y, _ in around if 150 <= y < 340) < 0.95, "a white title")
+        # The lamp is drawn with black lines, and its light ends in grains.
+        self.assertTrue(0.08 < dark((x, y) for x, y, far in around if far < 100) < 0.3)
+        self.assertTrue(0.3 < dark((x, y) for x, y, far in around if 125 < far < 140) < 0.7)
+        self.assertTrue(all(glass[598][x] < 128 for x in range(200, 281)), "its foot")
         said = run.said("cover")
         for never in ("minute", "%", "10:"):
             self.assertNotIn(never, said)

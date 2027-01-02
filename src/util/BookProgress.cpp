@@ -77,6 +77,20 @@ bool loadBookPosition(const std::string& path, BookPosition& position) {
   return false;
 }
 
+#if LAMPLIGHT
+void forgetBookPosition(const std::string& path) {
+  std::string folder;
+  if (FsHelpers::hasReflowableBookExtension(path)) {
+    folder = Epub::findCachePath(path, "/.crosspoint");
+  } else if (FsHelpers::hasXtcExtension(path)) {
+    folder = Xtc(path, "/.crosspoint").getCachePath();
+  }
+  if (!folder.empty() && !Storage.remove((folder + "/progress.bin").c_str())) {
+    LOG_ERR("HOME", "Could not forget the place in %s", path.c_str());
+  }
+}
+#endif
+
 int loadBookProgress(const std::string& path) {
   BookPosition position;
   if (!loadBookPosition(path, position)) return -1;

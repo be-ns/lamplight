@@ -365,9 +365,9 @@ class ReaderCase(unittest.TestCase):
         self.assertEqual(other, 0, "pixels that differ")
 
     def assertSamePage(self, first, second):
-        """The same page of a book, without its folio rule: that is drawn from a guess of the pages to come."""
-        self.assertSameShot(first[:745], second[:745])
-        self.assertSameShot(first[752:], second[752:])
+        """The same page of a book, without its folio rule and the star on it: they are drawn from a guess of the pages to come."""
+        self.assertSameShot(first[:736], second[:736])
+        self.assertSameShot(first[757:], second[757:])
 
     def card_image(self):
         """The card in the reader, to be changed between two runs. Use it in a `with`."""
